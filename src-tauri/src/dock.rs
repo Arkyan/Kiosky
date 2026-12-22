@@ -10,7 +10,7 @@ use crate::commands::palette::run_action;
 use crate::settings::{AppState, DockPin, Settings};
 use crate::taskwindows::{self, App, Index, Tracker};
 use crate::tray::tray_menu;
-use crate::{popup, preview, search, settings, startmenu, taskbar, util, widget};
+use crate::{notify, popup, preview, search, settings, startmenu, taskbar, util, widget};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicIsize, Ordering};
 use std::sync::{Mutex, Once};
@@ -275,6 +275,7 @@ fn start(app: AppHandle) {
             }
             if !ACTIVE.load(Ordering::SeqCst) {
                 // Aussi ici : ce fil a pu la masquer pendant que la barre se fermait.
+                notify::tick(&app, false);
                 taskbar::set_replaced_by(None, false);
                 taskbar::show();
                 std::thread::sleep(Duration::from_millis(400));
@@ -282,10 +283,10 @@ fn start(app: AppHandle) {
                 continue;
             }
             std::thread::sleep(Duration::from_millis(60));
-            let (full, hide, replace, all) = {
+            let (full, hide, replace, all, tray) = {
                 let state = app.state::<AppState>();
                 let s = state.settings.lock().unwrap();
-                (s.dock_full, s.dock_hide, s.dock_replace, s.dock_all_screens)
+                (s.dock_full, s.dock_hide, s.dock_replace, s.dock_all_screens, s.dock_tray)
             };
             let screens = screens();
             let count = if all { screens.len() } else { screens.len().min(1) };
@@ -296,6 +297,7 @@ fn start(app: AppHandle) {
             }
             place(&screens, full, hide, replace, &mut covered_since);
             preview::tick();
+            notify::tick(&app, replace && tray);
 
             // Un relevé de secours toutes les 2 s, au cas où un changement n'aurait pas été signalé.
             let age = read_at.map(|t| t.elapsed()).unwrap_or(Duration::MAX);

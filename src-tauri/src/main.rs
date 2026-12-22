@@ -24,6 +24,7 @@ mod media;
 mod migration;
 mod monitor;
 mod network;
+mod notify;
 mod popup;
 mod ports;
 mod preview;
@@ -275,6 +276,8 @@ fn main() {
             dock::import_dock_pins,
             startmenu::get_start_apps,
             startmenu::hide_start_menu,
+            notify::get_dock_tray,
+            notify::dock_tray_click,
             preview::show_preview,
             preview::place_preview,
             preview::hide_preview,

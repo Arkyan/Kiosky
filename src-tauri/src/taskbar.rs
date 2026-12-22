@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use windows::core::w;
+use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT};
 use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, INFINITE, PROCESS_SYNCHRONIZE};
 use windows::Win32::UI::Shell::{
@@ -21,7 +21,7 @@ use windows::Win32::UI::Shell::{
     ABS_AUTOHIDE, APPBARDATA,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId,
+    FindWindowExW, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindow, GetWindowRect, GW_CHILD, GetWindowThreadProcessId,
     IsWindowVisible, SetForegroundWindow, ShowWindowAsync, SW_HIDE, SW_SHOWNA, WM_APP,
 };
 
@@ -76,15 +76,16 @@ pub fn away() -> bool {
 
 // ───────────────────────────── Windows ─────────────────────────────
 
-fn tray() -> Option<HWND> {
-    unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }.ok().filter(|h| !h.0.is_null())
+/// La barre de Windows, et pas la fenêtre de même classe ouverte par notify.rs, qui est vide.
+pub fn tray() -> Option<HWND> {
+    all(w!("Shell_TrayWnd")).into_iter().find(|h| unsafe { GetWindow(*h, GW_CHILD) }.is_ok_and(|c| !c.0.is_null()))
 }
 
-/// Barres de Windows sur les autres écrans.
-fn others() -> Vec<HWND> {
+/// Toutes les fenêtres d'une classe, de l'avant vers l'arrière.
+fn all(class: PCWSTR) -> Vec<HWND> {
     let mut list: Vec<HWND> = Vec::new();
     while let Ok(h) = unsafe {
-        FindWindowExW(HWND::default(), list.last().copied().unwrap_or_default(), w!("Shell_SecondaryTrayWnd"), None)
+        FindWindowExW(HWND::default(), list.last().copied().unwrap_or_default(), class, None)
     } {
         if h.0.is_null() || list.contains(&h) {
             break;
@@ -94,8 +95,9 @@ fn others() -> Vec<HWND> {
     list
 }
 
+/// Barres de Windows sur les autres écrans.
 fn show_others(show: bool) {
-    for h in others() {
+    for h in all(w!("Shell_SecondaryTrayWnd")) {
         if unsafe { IsWindowVisible(h) }.as_bool() != show {
             let _ = unsafe { ShowWindowAsync(h, if show { SW_SHOWNA } else { SW_HIDE }) };
         }

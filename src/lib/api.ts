@@ -36,6 +36,7 @@ export type Settings = {
   dock_replace: boolean;
   dock_winkey: boolean;
   dock_all_screens: boolean;
+  dock_tray: boolean;
   dock_pins: { id: string; name: string }[];
   dock_items: string[];
   update_check: boolean;
@@ -53,6 +54,8 @@ export type DockWindow = { hwnd: number; title: string; active: boolean; minimiz
 export type Control = { wifi: boolean | null; wifi_name: string; bluetooth: boolean | null; brightness: number | null };
 /** Minuteur : `ends` en ms Unix (0 : aucun), `total` en secondes */
 export type Timer = { ends: number; total: number; done: boolean };
+/** Icône de notification d'une application */
+export type TrayIcon = { id: number; tip: string; image: string };
 /** Fenêtre à montrer en aperçu ; `width` à 0 : pas d'image (réduite) */
 export type PreviewWindow = { hwnd: number; title: string; width: number; height: number };
 export type StartApp = { name: string; action: string };
@@ -356,6 +359,8 @@ export const api = {
   dockAction: (action: string) => invoke<void>("dock_action", { action }),
   getStartApps: () => invoke<StartApp[]>("get_start_apps"),
   hideStartMenu: () => invoke<void>("hide_start_menu"),
+  getDockTray: () => invoke<TrayIcon[]>("get_dock_tray"),
+  dockTrayClick: (id: number, button: string) => invoke<void>("dock_tray_click", { id, button }),
   showPreview: (id: string, center: number) => invoke<void>("show_preview", { id, center }),
   placePreview: (id: string, width: number, height: number, slots: { hwnd: number; x: number; y: number; width: number; height: number }[]) =>
     invoke<void>("place_preview", { id, width, height, slots }),

@@ -3,7 +3,7 @@
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import Icon from "./lib/Icon.svelte";
-  import { api, fmtBytes, type DockApp, type DockerState, type DockMenuItem, type Sample, type Settings, type Timer, type TopProcs } from "./lib/api";
+  import { api, fmtBytes, type DockApp, type DockerState, type DockMenuItem, type Sample, type Settings, type Timer, type TopProcs, type TrayIcon } from "./lib/api";
   import { DOCK_ITEMS } from "./lib/dock";
 
   // Barre des tâches de Kiosky. Rust suit les fenêtres et place la barre (dock.rs) ; ici, l'affichage
@@ -19,6 +19,7 @@
   let tunnels = $state<string[]>([]);
   let docker = $state<DockerState | null>(null);
 
+  let tray = $state<TrayIcon[]>([]);
   let timer = $state<Timer>({ ends: 0, total: 0, done: false });
 
   let startEl: HTMLDivElement;
@@ -73,11 +74,13 @@
   onMount(() => {
     load();
     api.getDockApps().then(setApps);
+    if (main) api.getDockTray().then((t) => (tray = t));
     api.getTimer().then((t) => (timer = t));
     const timers = [setInterval(() => (now = new Date()), 1000), setInterval(refresh, 5000), setInterval(refreshDocker, 15000)];
     const uns = [
       listen<DockApp[]>("dock-apps", (e) => setApps(e.payload)),
       listen<Timer>("timer", (e) => (timer = e.payload)),
+      listen<TrayIcon[]>("dock-tray", (e) => main && (tray = e.payload)),
       listen("dock-config", load),
       listen("settings-changed", load),
       listen<Sample>("monitor-sample", (e) => (sample = e.payload)),
@@ -93,7 +96,7 @@
 
   let lastSize = "";
   $effect(() => {
-    void [apps, items, ports, tunnels, docker, sample, full, replace, timer.ends, timer.done];
+    void [apps, items, ports, tunnels, docker, sample, full, replace, tray.length, timer.ends, timer.done];
     tick().then(() => {
       if (!settings) return;
       const width = startEl.offsetWidth + appsEl.scrollWidth + modsEl.offsetWidth + 14;
@@ -211,8 +214,18 @@
     }
   }
 
+  /** Les clics vont à l'application, qui ouvre elle-même son menu ou sa fenêtre. */
+  function clickTray(t: TrayIcon, button: string) {
+    hideTip();
+    hidePreview();
+    api.dockTrayClick(t.id, button).catch((e) => console.error(e));
+  }
+
   function oncontextmenu(e: MouseEvent) {
     e.preventDefault();
+    const icon = (e.target as Element).closest<HTMLElement>("[data-tray]");
+    const t = icon && tray.find((x) => x.id === Number(icon.dataset.tray));
+    if (t) return clickTray(t, "right");
     const el = (e.target as Element).closest<HTMLElement>("[data-app]");
     const a = el && apps.find((x) => x.id === el.dataset.app);
     if (a) appMenu(a, el);
@@ -293,6 +306,7 @@
   function tipText(key: string): string {
     const a = apps.find((x) => `app:${x.id}` === key);
     if (a) return a.windows.length === 1 ? `${a.name}\n${a.windows[0].title}` : a.windows.length ? `${a.name}\n${a.windows.length} fenêtres` : a.name;
+    if (key.startsWith("tray:")) return tray.find((t) => `tray:${t.id}` === key)?.tip ?? "";
     switch (key) {
       case "start":
         return "Applications et recherche";
@@ -311,7 +325,7 @@
       case "timer":
         return timer.done ? "Minuteur terminé" : "Minuteur";
       case "wintaskbar":
-        return "Barre de Windows\nIcônes de notification, Wi-Fi, volume";
+        return "Barre de Windows\nWi-Fi, volume, icônes de notification";
       case "clock":
         return now.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
     }
@@ -367,6 +381,19 @@
         </button>
       {/if}
     {/each}
+    {#if tray.length}
+      <span class="split"></span>
+      {#each tray as t (t.id)}
+        <button
+          class="tray"
+          data-tray={t.id}
+          data-tip={`tray:${t.id}`}
+          aria-label={t.tip || "Icône de notification"}
+          onclick={(e) => clickTray(t, e.detail === 2 ? "double" : "left")}
+          onauxclick={(e) => e.button === 1 && clickTray(t, "middle")}><img src={t.image} alt="" draggable="false" /></button
+        >
+      {/each}
+    {/if}
     {#if replace && main}
       <button class="mod" data-tip="wintaskbar" aria-label="Montrer la barre de Windows" onclick={() => act("wintaskbar")}><Icon name="up_small" size={18} /></button>
     {/if}
@@ -485,6 +512,17 @@
   }
   .mod b {
     font-weight: 600;
+  }
+  .tray {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 40px;
+    border-radius: 8px;
+  }
+  .tray img {
+    width: 18px;
+    height: 18px;
   }
   .gauge {
     flex-direction: column;

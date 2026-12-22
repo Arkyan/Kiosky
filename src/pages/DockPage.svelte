@@ -69,10 +69,19 @@
   <div class="row">
     <div class="grow">
       <div class="strong">Remplacer celle de Windows</div>
-      <div class="small muted">La barre de Windows est masquée, et revient dès que Kiosky se ferme, même en cas de plantage. La flèche à droite de la barre la remontre un instant, pour les icônes de notification, le Wi-Fi ou le volume.</div>
+      <div class="small muted">La barre de Windows est masquée, et revient dès que Kiosky se ferme, même en cas de plantage. La flèche à droite de la barre la remontre un instant.</div>
     </div>
     <Toggle checked={s.dock_replace} label="Remplacer celle de Windows" onchange={(v) => { s.dock_replace = v; saveSettings(0); }} />
   </div>
+  {#if s.dock_replace}
+    <div class="row">
+      <div class="grow">
+        <div class="strong">Icônes de notification</div>
+        <div class="small muted">Celles de tes applications (Discord, OneDrive…), à droite de la barre. Clics et menus fonctionnent comme dans la barre de Windows. Le Wi-Fi, le volume et la batterie sont dans le centre de contrôle.</div>
+      </div>
+      <Toggle checked={s.dock_tray} label="Icônes de notification" onchange={(v) => { s.dock_tray = v; saveSettings(0); }} />
+    </div>
+  {/if}
   <div class="row">
     <div class="grow">
       <div class="strong">Ouvrir le menu des applis avec la touche Windows</div>

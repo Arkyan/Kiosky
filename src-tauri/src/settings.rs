@@ -108,6 +108,8 @@ pub struct Settings {
     pub dock_winkey: bool,
     /// Une barre sur chaque écran, plutôt que sur le principal seulement
     pub dock_all_screens: bool,
+    /// Icônes de notification dans la barre, quand elle remplace celle de Windows
+    pub dock_tray: bool,
     pub dock_pins: Vec<DockPin>,
     /// Éléments affichés à droite (« projects », « docker », « clock »…), dans l'ordre
     pub dock_items: Vec<String>,
@@ -195,6 +197,7 @@ impl Default for Settings {
             dock_replace: false,
             dock_winkey: false,
             dock_all_screens: true,
+            dock_tray: true,
             dock_pins: vec![],
             dock_items: ["projects", "docker", "ports", "ssh", "cpu", "ram", "clock"].iter().map(|s| s.to_string()).collect(),
             update_check: true,

@@ -11,7 +11,7 @@ use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, FindWindowExW, FindWindowW, GetClassNameW, GetForegroundWindow, GetMessageW, GetWindow,
+    DispatchMessageW, FindWindowExW, GetClassNameW, GetForegroundWindow, GetMessageW, GetWindow,
     GetWindowLongPtrW, GetWindowRect, IsWindowVisible, IsZoomed, SetWindowLongPtrW, SetWindowPos, ShowWindowAsync,
     EVENT_OBJECT_REORDER, EVENT_SYSTEM_FOREGROUND, GWLP_HWNDPARENT, GWL_EXSTYLE, GW_HWNDPREV, GW_OWNER, HWND_TOPMOST,
     MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WINEVENT_OUTOFCONTEXT,
@@ -39,7 +39,7 @@ pub fn screen_of(place: RECT) -> RECT {
 /// Barre des tâches principale et sa zone de notification (horloge, icônes).
 fn taskbar() -> Option<(RECT, Option<RECT>)> {
     unsafe {
-        let tb = FindWindowW(w!("Shell_TrayWnd"), None).ok()?;
+        let tb = taskbar::tray()?;
         let r = rect(tb)?;
         let tray = FindWindowExW(tb, HWND::default(), w!("TrayNotifyWnd"), None).ok().and_then(rect);
         Some((r, tray))
@@ -219,7 +219,8 @@ fn taskbar_above(own: HWND) -> bool {
             let mut class = [0u16; 32];
             let n = GetClassNameW(h, &mut class) as usize;
             let name = String::from_utf16_lossy(&class[..n]);
-            if name == "Shell_TrayWnd" || name == "Shell_SecondaryTrayWnd" {
+            // Visible : celle de notify.rs ne l'est jamais, et ne recouvre rien.
+            if (name == "Shell_TrayWnd" || name == "Shell_SecondaryTrayWnd") && IsWindowVisible(h).as_bool() {
                 return true;
             }
             h = GetWindow(h, GW_HWNDPREV).unwrap_or_default();
