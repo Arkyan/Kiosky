@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { listen } from "@tauri-apps/api/event";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
   import Icon from "./lib/Icon.svelte";
   import { api, fmtBytes, type DockApp, type DockerState, type DockMenuItem, type Sample, type Settings, type Timer, type TopProcs } from "./lib/api";
   import { DOCK_ITEMS } from "./lib/dock";
@@ -32,6 +33,8 @@
   );
   const full = $derived(!!settings?.dock_full);
   const replace = $derived(!!settings?.dock_replace);
+  /** Barre de l'écran principal : la seule où celle de Windows peut revenir. */
+  const main = getCurrentWindow().label === "dock";
   const running = $derived(docker?.containers.filter((c) => c.running) ?? []);
 
   // ─── Données ───
@@ -143,7 +146,7 @@
       { label: "Réglages de la barre", icon: "settings", action: "page:dock" },
       { label: "Ouvrir Kiosky", icon: "calc", action: "main" },
       { label: "Centre de contrôle", icon: "volume", action: "control" },
-      ...(replace ? [{ label: "Montrer la barre de Windows", icon: "up_small", action: "wintaskbar" }] : []),
+      ...(replace && main ? [{ label: "Montrer la barre de Windows", icon: "up_small", action: "wintaskbar" }] : []),
       { sep: true },
       { label: "Masquer la barre", icon: "x", action: "hide" },
       // L'icône de Kiosky est dans la barre de Windows : sans elle, il faut pouvoir quitter d'ici.
@@ -364,7 +367,7 @@
         </button>
       {/if}
     {/each}
-    {#if replace}
+    {#if replace && main}
       <button class="mod" data-tip="wintaskbar" aria-label="Montrer la barre de Windows" onclick={() => act("wintaskbar")}><Icon name="up_small" size={18} /></button>
     {/if}
   </div>

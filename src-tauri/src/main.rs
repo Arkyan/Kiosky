@@ -121,8 +121,8 @@ fn main() {
                 let _ = handle.emit_to("main", "monitor-top", top);
                 let _ = handle.emit_to("widget", "monitor-sample", sample);
                 let _ = handle.emit_to("widget", "monitor-top", top);
-                let _ = handle.emit_to("dock", "monitor-sample", sample);
-                let _ = handle.emit_to("dock", "monitor-top", top);
+                dock::emit(&handle, "monitor-sample", sample);
+                dock::emit(&handle, "monitor-top", top);
                 bar::widget_tick(&handle);
             });
 

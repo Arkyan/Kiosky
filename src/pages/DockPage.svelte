@@ -62,7 +62,7 @@
   <div class="row">
     <div class="grow">
       <div class="strong">Afficher la barre</div>
-      <div class="small muted">Sur l'écran principal, {s.dock_replace ? "à la place de celle de Windows" : "juste au-dessus de celle de Windows"}.</div>
+      <div class="small muted">En bas de l'écran, {s.dock_replace ? "à la place de celle de Windows" : "juste au-dessus de celle de Windows"}.</div>
     </div>
     <Toggle checked={s.dock_enabled} label="Afficher la barre" onchange={(v) => { s.dock_enabled = v; saveSettings(0); }} />
   </div>
@@ -79,6 +79,13 @@
       <div class="small muted">À la place du menu Démarrer, tant que la barre est affichée. Les autres raccourcis (Win+E, Win+L…) ne changent pas. Le menu s'ouvre aussi avec le premier bouton de la barre.</div>
     </div>
     <Toggle checked={s.dock_winkey} label="Ouvrir le menu des applis avec la touche Windows" onchange={(v) => { s.dock_winkey = v; saveSettings(0); }} />
+  </div>
+  <div class="row">
+    <div class="grow">
+      <div class="strong">Sur tous les écrans</div>
+      <div class="small muted">Désactivé, seulement sur l'écran principal.</div>
+    </div>
+    <Toggle checked={s.dock_all_screens} label="Sur tous les écrans" onchange={(v) => { s.dock_all_screens = v; saveSettings(0); }} />
   </div>
   <div class="row">
     <div class="grow">

@@ -6,15 +6,14 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{
     DwmQueryThumbnailSourceSize, DwmRegisterThumbnail, DwmUnregisterThumbnail, DwmUpdateThumbnailProperties,
     DWM_THUMBNAIL_PROPERTIES, DWM_TNP_RECTDESTINATION, DWM_TNP_VISIBLE,
 };
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetWindowRect, SetWindowPos, ShowWindowAsync, HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE,
+    GetCursorPos, GetWindowRect, ShowWindowAsync, SW_HIDE, SW_SHOWNOACTIVATE,
 };
 
 const GAP: f64 = 8.0;
@@ -24,6 +23,8 @@ const LEAVE: Duration = Duration::from_millis(300);
 struct Preview {
     /// Application montrée ; vide : aucun aperçu
     app: String,
+    /// Barre survolée
+    bar: String,
     /// Milieu de son bouton dans la barre, en pixels CSS
     center: f64,
     /// Miniature de chaque fenêtre (fenêtre, miniature)
@@ -31,7 +32,7 @@ struct Preview {
     left_at: Option<Instant>,
 }
 
-static PREVIEW: Mutex<Preview> = Mutex::new(Preview { app: String::new(), center: 0.0, thumbs: Vec::new(), left_at: None });
+static PREVIEW: Mutex<Preview> = Mutex::new(Preview { app: String::new(), bar: String::new(), center: 0.0, thumbs: Vec::new(), left_at: None });
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 
 #[derive(Serialize, Clone)]
@@ -55,6 +56,12 @@ pub struct Slot {
 
 pub fn raw() -> isize {
     WINDOW.load(Ordering::SeqCst)
+}
+
+/// Un aperçu est-il ouvert au-dessus de cette barre ?
+pub fn is_open(bar: &str) -> bool {
+    let p = PREVIEW.lock().unwrap();
+    !p.app.is_empty() && p.bar == bar
 }
 
 pub fn prepare(app: &AppHandle) {
@@ -100,7 +107,7 @@ pub fn tick() {
         let _ = GetWindowRect(HWND(raw() as _), &mut r);
         let _ = GetCursorPos(&mut c);
     }
-    let bottom = dock::rect().map_or(r.bottom, |d| d.bottom);
+    let bottom = dock::rect(&p.bar).map_or(r.bottom, |d| d.bottom);
     if (r.left..r.right).contains(&c.x) && (r.top..=bottom).contains(&c.y) {
         p.left_at = None;
     } else if p.left_at.get_or_insert_with(Instant::now).elapsed() > LEAVE {
@@ -111,11 +118,12 @@ pub fn tick() {
 
 /// Prépare l'aperçu d'une application ; l'interface répond par `place_preview`.
 #[tauri::command]
-pub fn show_preview(app: AppHandle, id: String, center: f64) {
+pub fn show_preview(app: AppHandle, window: WebviewWindow, id: String, center: f64) {
     let Some(a) = dock::app(&id).filter(|a| !a.windows.is_empty() && raw() != 0) else { return hide() };
     let mut p = PREVIEW.lock().unwrap();
     clear(&mut p);
     p.app = id;
+    p.bar = window.label().to_string();
     p.center = center;
     p.left_at = None;
     let cards: Vec<Card> = a
@@ -140,16 +148,17 @@ pub fn show_preview(app: AppHandle, id: String, center: f64) {
 
 /// L'interface a disposé ses cadres : on y peint les miniatures, et on montre l'aperçu.
 #[tauri::command]
-pub fn place_preview(id: String, width: f64, height: f64, slots: Vec<Slot>) {
+pub fn place_preview(app: AppHandle, id: String, width: f64, height: f64, slots: Vec<Slot>) {
     let p = PREVIEW.lock().unwrap();
-    let Some(bar) = dock::rect().filter(|_| p.app == id && !id.is_empty()) else { return }; // refermé ou remplacé entre-temps
+    let Some(bar) = dock::rect(&p.bar).filter(|_| p.app == id && !id.is_empty()) else { return }; // refermé ou remplacé entre-temps
     let own = HWND(raw() as _);
+    let scale = app.get_webview_window(&p.bar).and_then(|w| w.scale_factor().ok()).unwrap_or(1.0);
     unsafe {
-        let scale = GetDpiForWindow(own).max(96) as f64 / 96.0;
         let px = |v: f64| (v * scale).round() as i32;
         let (w, h) = (px(width), px(height));
         let screen = widget::screen_of(bar);
         let x = left(bar.left + px(p.center), w, &screen, px(GAP));
+        widget::move_to(raw(), x, bar.top - px(GAP) - h, w, h);
         for s in &slots {
             let Some((_, t)) = p.thumbs.iter().find(|(h, _)| *h == s.hwnd) else { continue };
             let props = DWM_THUMBNAIL_PROPERTIES {
@@ -160,7 +169,6 @@ pub fn place_preview(id: String, width: f64, height: f64, slots: Vec<Slot>) {
             };
             let _ = DwmUpdateThumbnailProperties(*t, &props);
         }
-        let _ = SetWindowPos(own, HWND_TOPMOST, x, bar.top - px(GAP) - h, w, h, SWP_NOACTIVATE);
         let _ = ShowWindowAsync(own, SW_SHOWNOACTIVATE);
     }
 }

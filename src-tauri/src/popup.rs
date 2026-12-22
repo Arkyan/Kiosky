@@ -7,8 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
-use windows::Win32::Foundation::{HWND, RECT};
-use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE};
+use windows::Win32::Foundation::RECT;
 
 pub struct Popup {
     label: &'static str,
@@ -70,17 +69,18 @@ impl Popup {
 
     fn place(&self, app: &AppHandle) {
         let Some(w) = app.get_webview_window(self.label) else { return };
-        let Ok(Some(m)) = w.primary_monitor() else { return };
+        let bar = dock::anchor();
+        let middle = bar.map(|b| ((b.left + b.right) as f64 / 2.0, (b.top + b.bottom) as f64 / 2.0));
+        let on_bar = middle.and_then(|(x, y)| w.monitor_from_point(x, y).ok().flatten());
+        let Some(m) = on_bar.or_else(|| w.primary_monitor().ok().flatten()) else { return };
         let a = m.work_area();
         let (left, top) = (a.position.x, a.position.y);
         let area = RECT { left, top, right: left + a.size.width as i32, bottom: top + a.size.height as i32 };
         let size = *self.size.lock().unwrap();
-        let (x, y, width, height) = bounds(&area, dock::rect(), size, self.right, m.scale_factor());
+        let (x, y, width, height) = bounds(&area, bar, size, self.right, m.scale_factor());
         // Directement par Windows : tant que la fenêtre n'a jamais été montrée, Tauri compte une barre de
         // titre qu'elle n'a pas, et le menu débordait sur la barre.
-        unsafe {
-            let _ = SetWindowPos(HWND(self.raw() as _), HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE);
-        }
+        widget::move_to(self.raw(), x, y, width, height);
     }
 
     /// L'interface connaît la hauteur de son contenu.
@@ -91,6 +91,7 @@ impl Popup {
 
     fn show(&self, app: &AppHandle) {
         self.prepare(app);
+        dock::anchor_at_cursor();
         let Some(w) = app.get_webview_window(self.label) else { return };
         self.place(app);
         self.open.store(true, Ordering::SeqCst);

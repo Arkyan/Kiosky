@@ -106,6 +106,8 @@ pub struct Settings {
     pub dock_replace: bool,
     /// La touche Windows ouvre le menu des applis de Kiosky (voir startmenu.rs)
     pub dock_winkey: bool,
+    /// Une barre sur chaque écran, plutôt que sur le principal seulement
+    pub dock_all_screens: bool,
     pub dock_pins: Vec<DockPin>,
     /// Éléments affichés à droite (« projects », « docker », « clock »…), dans l'ordre
     pub dock_items: Vec<String>,
@@ -192,6 +194,7 @@ impl Default for Settings {
             dock_hide: true,
             dock_replace: false,
             dock_winkey: false,
+            dock_all_screens: true,
             dock_pins: vec![],
             dock_items: ["projects", "docker", "ports", "ssh", "cpu", "ram", "clock"].iter().map(|s| s.to_string()).collect(),
             update_check: true,

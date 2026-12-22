@@ -150,6 +150,20 @@ pub fn light_theme() -> bool {
         .unwrap_or(false)
 }
 
+/// Place une fenêtre, en pixels physiques. En arrivant sur un écran d'une autre échelle, Windows en
+/// change la taille : on la redonne.
+pub fn move_to(raw: isize, x: i32, y: i32, width: i32, height: i32) {
+    let own = HWND(raw as _);
+    for _ in 0..2 {
+        unsafe {
+            let _ = SetWindowPos(own, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE);
+        }
+        if rect(own).is_some_and(|r| r.right - r.left == width && r.bottom - r.top == height) {
+            return;
+        }
+    }
+}
+
 /// Remet la fenêtre au-dessus de tout : un clic sur la barre des tâches la ferait passer dessous.
 pub fn keep_on_top(raw: isize) {
     unsafe {

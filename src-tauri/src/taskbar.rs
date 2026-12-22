@@ -21,7 +21,7 @@ use windows::Win32::UI::Shell::{
     ABS_AUTOHIDE, APPBARDATA,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId,
+    FindWindowExW, FindWindowW, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId,
     IsWindowVisible, SetForegroundWindow, ShowWindowAsync, SW_HIDE, SW_SHOWNA, WM_APP,
 };
 
@@ -37,8 +37,8 @@ struct Hold {
     original: Option<u32>,
     tray: isize,
     checked: Option<Instant>,
-    /// Bande réservée en bas de l'écran, au nom de quelle fenêtre
-    reserved: Option<(isize, RECT)>,
+    /// Bandes réservées en bas des écrans, et au nom de quelle fenêtre
+    reserved: Vec<(isize, RECT)>,
     /// Barre de Windows remontrée : dernière fois qu'elle servait
     peek: Option<Instant>,
     guarded: bool,
@@ -49,7 +49,7 @@ static HOLD: Mutex<Hold> = Mutex::new(Hold {
     original: None,
     tray: 0,
     checked: None,
-    reserved: None,
+    reserved: Vec::new(),
     peek: None,
     guarded: false,
     quitting: false,
@@ -80,6 +80,28 @@ fn tray() -> Option<HWND> {
     unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }.ok().filter(|h| !h.0.is_null())
 }
 
+/// Barres de Windows sur les autres écrans.
+fn others() -> Vec<HWND> {
+    let mut list: Vec<HWND> = Vec::new();
+    while let Ok(h) = unsafe {
+        FindWindowExW(HWND::default(), list.last().copied().unwrap_or_default(), w!("Shell_SecondaryTrayWnd"), None)
+    } {
+        if h.0.is_null() || list.contains(&h) {
+            break;
+        }
+        list.push(h);
+    }
+    list
+}
+
+fn show_others(show: bool) {
+    for h in others() {
+        if unsafe { IsWindowVisible(h) }.as_bool() != show {
+            let _ = unsafe { ShowWindowAsync(h, if show { SW_SHOWNA } else { SW_HIDE }) };
+        }
+    }
+}
+
 fn data(h: HWND) -> APPBARDATA {
     APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: h, ..Default::default() }
 }
@@ -99,6 +121,7 @@ fn restore(original: u32) {
         set_state(h, original);
         let _ = unsafe { ShowWindowAsync(h, SW_SHOWNA) };
     }
+    show_others(true);
 }
 
 fn read_original(file: &Path) -> Option<u32> {
@@ -154,9 +177,9 @@ pub fn init(dir: &Path, keep: bool) {
 }
 
 /// Tient la barre de Windows masquée ; à appeler régulièrement, car l'Explorateur la remontre parfois.
-/// `height` : hauteur à réserver en bas de l'écran pour la fenêtre `bar`.
-/// Renvoie false quand celle de Kiosky doit lui laisser la place (voir `peek`).
-pub fn hold(bar: isize, screen: &RECT, height: Option<i32>) -> bool {
+/// `strips` : bandes à réserver, chacune au nom d'une de nos barres. `all` : il y en a sur tous les écrans.
+/// Renvoie false quand celle de l'écran principal doit lui laisser la place (voir `peek`).
+pub fn hold(strips: &[(isize, RECT)], all: bool) -> bool {
     let mut s = HOLD.lock().unwrap();
     let (Some(tray), Some(file), false) = (tray(), FILE.get(), s.quitting) else {
         return true;
@@ -181,7 +204,7 @@ pub fn hold(bar: isize, screen: &RECT, height: Option<i32>) -> bool {
     if s.tray != tray.0 as isize {
         // Explorateur relancé : il a tout oublié.
         s.tray = tray.0 as isize;
-        s.reserved = None;
+        s.reserved.clear();
         s.checked = None;
     }
     if s.checked.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) {
@@ -191,7 +214,8 @@ pub fn hold(bar: isize, screen: &RECT, height: Option<i32>) -> bool {
             set_state(tray, now | ABS_AUTOHIDE);
         }
     }
-    reserve(&mut s, bar, height.map(|h| RECT { top: screen.bottom - h, ..*screen }));
+    reserve(&mut s.reserved, strips);
+    show_others(!all);
 
     let visible = unsafe { IsWindowVisible(tray) }.as_bool();
     if let Some(used) = s.peek {
@@ -207,36 +231,52 @@ pub fn hold(bar: isize, screen: &RECT, height: Option<i32>) -> bool {
     s.peek.is_none()
 }
 
-/// Réserve une bande de l'écran : les fenêtres agrandies s'arrêtent au-dessus.
-fn reserve(s: &mut Hold, bar: isize, want: Option<RECT>) {
-    if s.reserved == want.map(|r| (bar, r)) {
-        return;
-    }
-    if let Some((old, _)) = s.reserved {
-        if old != bar || want.is_none() {
-            unsafe { SHAppBarMessage(ABM_REMOVE, &mut data(HWND(old as _))) };
-            s.reserved = None;
+/// Réserve des bandes d'écran : les fenêtres agrandies s'arrêtent au-dessus.
+fn reserve(reserved: &mut Vec<(isize, RECT)>, want: &[(isize, RECT)]) {
+    reserved.retain(|(bar, _)| {
+        let keep = want.iter().any(|(b, _)| b == bar);
+        if !keep {
+            unsafe { SHAppBarMessage(ABM_REMOVE, &mut data(HWND(*bar as _))) };
+        }
+        keep
+    });
+    for &(bar, strip) in want {
+        let known = reserved.iter().position(|(b, _)| *b == bar);
+        if known.is_some_and(|i| reserved[i].1 == strip) {
+            continue;
+        }
+        unsafe {
+            let mut d = data(HWND(bar as _));
+            if known.is_none() {
+                d.uCallbackMessage = WM_APP + 77; // obligatoire, mais on relit tout à chaque passage
+                SHAppBarMessage(ABM_NEW, &mut d);
+            }
+            d.uEdge = ABE_BOTTOM;
+            d.rc = strip;
+            SHAppBarMessage(ABM_QUERYPOS, &mut d);
+            d.rc.top = d.rc.bottom - (strip.bottom - strip.top);
+            SHAppBarMessage(ABM_SETPOS, &mut d);
+        }
+        match known {
+            Some(i) => reserved[i].1 = strip,
+            None => reserved.push((bar, strip)),
         }
     }
-    let Some(want) = want else { return };
-    unsafe {
-        let mut d = data(HWND(bar as _));
-        if s.reserved.is_none() {
-            d.uCallbackMessage = WM_APP + 77; // obligatoire, mais on relit tout à chaque passage
-            SHAppBarMessage(ABM_NEW, &mut d);
+}
+
+/// À appeler avant de détruire une barre : libère la bande réservée à son nom.
+pub fn forget(bar: isize) {
+    HOLD.lock().unwrap().reserved.retain(|(b, _)| {
+        if *b == bar {
+            unsafe { SHAppBarMessage(ABM_REMOVE, &mut data(HWND(bar as _))) };
         }
-        d.uEdge = ABE_BOTTOM;
-        d.rc = want;
-        SHAppBarMessage(ABM_QUERYPOS, &mut d);
-        d.rc.top = d.rc.bottom - (want.bottom - want.top);
-        SHAppBarMessage(ABM_SETPOS, &mut d);
-    }
-    s.reserved = Some((bar, want));
+        *b != bar
+    });
 }
 
 fn release(s: &mut Hold) {
     let Some(original) = s.original.take() else { return };
-    reserve(s, 0, None);
+    reserve(&mut s.reserved, &[]);
     s.peek = None;
     s.tray = 0;
     restore(original);

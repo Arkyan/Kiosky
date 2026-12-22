@@ -1,8 +1,8 @@
 //! Barre des tâches de Kiosky : applications épinglées, fenêtres ouvertes et raccourcis vers les
 //! modules. La liste des fenêtres vient de taskwindows.rs.
 //!
-//! Un seul fil fait vivre la barre : il la place, la cache ou la montre, et relit les fenêtres quand
-//! Windows signale un changement.
+//! Une barre par écran : « dock » sur le principal, puis « dock2 », « dock3 »… Un seul fil les fait
+//! vivre : il les place, les cache ou les montre, et relit les fenêtres quand Windows signale un changement.
 
 use crate::app_windows::{show_main, toggle_palette, window};
 use crate::bar::release_tip;
@@ -11,21 +11,22 @@ use crate::settings::{AppState, DockPin, Settings};
 use crate::taskwindows::{self, App, Index, Tracker};
 use crate::tray::tray_menu;
 use crate::{popup, preview, search, settings, startmenu, taskbar, util, widget};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicIsize, Ordering};
 use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State};
-use windows::Win32::Foundation::{HWND, POINT, RECT};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, WebviewWindow};
+use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
+use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetClassNameW, GetCursorPos, GetMessageW, GetWindowRect, IsIconic, IsWindowVisible, SetWindowPos,
     ShowWindowAsync, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_CREATE, EVENT_OBJECT_HIDE, EVENT_OBJECT_NAMECHANGE,
     EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
-    HWND_TOPMOST, MSG, OBJID_WINDOW, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE,
+    HWND_TOPMOST, MONITORINFOF_PRIMARY, MSG, OBJID_WINDOW, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE,
     WINEVENT_OUTOFCONTEXT,
 };
 
@@ -38,10 +39,23 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 static DIRTY: AtomicBool = AtomicBool::new(true);
 /// Dernière fenêtre utilisée, hors barre et menu : un clic sur la barre ne doit pas la faire oublier.
 static LAST_ACTIVE: AtomicI64 = AtomicI64::new(0);
-static DOCK: AtomicIsize = AtomicIsize::new(0);
+/// Une barre et l'écran où elle se trouve
+#[derive(Clone)]
+struct Bar {
+    label: String,
+    raw: isize,
+    screen: RECT,
+}
+
+/// Celle de l'écran principal en premier
+static BARS: Mutex<Vec<Bar>> = Mutex::new(Vec::new());
 static MENU: AtomicIsize = AtomicIsize::new(0);
-/// Taille voulue par l'interface, en pixels CSS
-static SIZE: Mutex<(f64, f64)> = Mutex::new((0.0, 0.0));
+/// Taille voulue par l'interface de chaque barre, en pixels CSS
+static SIZES: Mutex<BTreeMap<String, (f64, f64)>> = Mutex::new(BTreeMap::new());
+/// Barre au-dessus de laquelle s'ouvrent les menus
+static ANCHOR: Mutex<String> = Mutex::new(String::new());
+/// Une seule création ou fermeture de barres à la fois
+static BUSY: Mutex<()> = Mutex::new(());
 static APPS: Mutex<Vec<App>> = Mutex::new(Vec::new());
 /// Menu ouvert : ce qui l'a ouvert (vide : fermé), et le milieu de cet élément dans la barre
 static MENU_OPEN: Mutex<(String, f64)> = Mutex::new((String::new(), 0.0));
@@ -61,8 +75,7 @@ pub fn apply(app: &AppHandle, s: &Settings) {
     // Créer une fenêtre depuis le fil principal le bloquerait (voir bar::apply_widget).
     let app = app.clone();
     std::thread::spawn(move || {
-        // Un seul changement à la fois, toujours d'après les derniers réglages.
-        static BUSY: Mutex<()> = Mutex::new(());
+        // Toujours d'après les derniers réglages.
         let _busy = BUSY.lock().unwrap();
         let s = app.state::<AppState>().settings.lock().unwrap().clone();
         if s.dock_active() { open(&app, &s) } else { close(&app) }
@@ -77,46 +90,112 @@ fn open(app: &AppHandle, s: &Settings) {
         }
     }
     let dock = raw(app, "dock");
-    widget::square_corners(dock, s.dock_full);
-    DOCK.store(dock, Ordering::SeqCst);
+    let bars = {
+        let mut bars = BARS.lock().unwrap();
+        if bars.is_empty() && dock != 0 {
+            bars.push(Bar { label: "dock".into(), raw: dock, screen: RECT::default() });
+        }
+        bars.clone()
+    };
+    bars.iter().for_each(|b| widget::square_corners(b.raw, s.dock_full));
     MENU.store(raw(app, "dockmenu"), Ordering::SeqCst);
     ACTIVE.store(dock != 0, Ordering::SeqCst);
     DIRTY.store(true, Ordering::SeqCst);
     static START: Once = Once::new();
     START.call_once(|| start(app.clone()));
-    let _ = app.emit_to("dock", "dock-config", ());
+    emit(app, "dock-config", ());
     popup::ALL.iter().for_each(|p| p.prepare(app));
     preview::prepare(app);
 }
 
-/// Place de la barre à l'écran, pour poser une fenêtre au-dessus.
-pub fn rect() -> Option<RECT> {
-    let raw = DOCK.load(Ordering::SeqCst);
-    let mut r = RECT::default();
-    // Sans taille donnée par l'interface, la barre n'est pas encore à sa place.
-    if raw == 0 || SIZE.lock().unwrap().1 == 0.0 || unsafe { GetWindowRect(HWND(raw as _), &mut r) }.is_err() {
-        return None;
+/// Envoie un événement à toutes les barres.
+pub fn emit<T: serde::Serialize + Clone>(app: &AppHandle, event: &str, payload: T) {
+    let labels: Vec<String> = BARS.lock().unwrap().iter().map(|b| b.label.clone()).collect();
+    for label in labels {
+        let _ = app.emit_to(label.as_str(), event, payload.clone());
     }
+}
+
+/// Crée ou retire des barres pour en avoir `count`. Pas depuis le fil principal.
+fn sync(app: &AppHandle, count: usize, full: bool) {
+    let _busy = BUSY.lock().unwrap();
+    if !ACTIVE.load(Ordering::SeqCst) {
+        return;
+    }
+    while BARS.lock().unwrap().len() > count {
+        let Some(bar) = BARS.lock().unwrap().pop() else { break };
+        remove(app, &bar);
+    }
+    let have = BARS.lock().unwrap().len(); // à part : dans le « for », le verrou resterait pris
+    for i in have..count {
+        let label = format!("dock{}", i + 1);
+        let Some(h) = window(app, &label).and_then(|w| w.hwnd().ok()) else { return };
+        let raw = h.0 as isize;
+        widget::square_corners(raw, full);
+        BARS.lock().unwrap().push(Bar { label, raw, screen: RECT::default() });
+        // Ce qui a été envoyé pendant sa création ne lui est pas parvenu.
+        emit(app, "dock-config", ());
+    }
+}
+
+fn remove(app: &AppHandle, bar: &Bar) {
+    if *ANCHOR.lock().unwrap() == bar.label {
+        hide_menu(app);
+        popup::ALL.iter().for_each(|p| p.hide(app));
+        ANCHOR.lock().unwrap().clear();
+    }
+    preview::hide();
+    taskbar::forget(bar.raw);
+    release_tip(app, &bar.label);
+    SIZES.lock().unwrap().remove(&bar.label);
+    if let Some(w) = app.get_webview_window(&bar.label) {
+        let _ = w.destroy();
+    }
+}
+
+/// Place de la barre `label` à l'écran, pour poser une fenêtre au-dessus.
+pub fn rect(label: &str) -> Option<RECT> {
+    let raw = BARS.lock().unwrap().iter().find(|b| b.label == label)?.raw;
+    // Sans taille donnée par l'interface, la barre n'est pas encore à sa place.
+    SIZES.lock().unwrap().get(label)?;
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(HWND(raw as _), &mut r) }.ok()?;
     Some(r)
+}
+
+/// Place de la barre au-dessus de laquelle s'ouvrent les menus.
+pub fn anchor() -> Option<RECT> {
+    let label = ANCHOR.lock().unwrap().clone();
+    rect(&label).or_else(|| rect("dock"))
+}
+
+/// Les menus s'ouvriront sur l'écran où se trouve la souris.
+pub fn anchor_at_cursor() {
+    let mut c = POINT::default();
+    let _ = unsafe { GetCursorPos(&mut c) };
+    let label = BARS.lock().unwrap().iter().find(|b| contains(&b.screen, &c)).map_or("dock".into(), |b| b.label.clone());
+    *ANCHOR.lock().unwrap() = label;
+}
+
+fn contains(r: &RECT, p: &POINT) -> bool {
+    (r.left..r.right).contains(&p.x) && (r.top..r.bottom).contains(&p.y)
 }
 
 fn close(app: &AppHandle) {
     ACTIVE.store(false, Ordering::SeqCst);
-    DOCK.store(0, Ordering::SeqCst);
     MENU.store(0, Ordering::SeqCst);
-    *SIZE.lock().unwrap() = (0.0, 0.0);
+    let bars = std::mem::take(&mut *BARS.lock().unwrap());
     MENU_OPEN.lock().unwrap().0.clear();
     if app.get_webview_window("dock").is_none() {
         return;
     }
-    taskbar::show(); // avant de détruire la fenêtre qui réserve l'espace
-    release_tip(app, "dock");
+    taskbar::show(); // avant de détruire les fenêtres qui réservent l'espace
+    // Celle de l'écran principal en dernier : l'infobulle part avec elle.
+    bars.iter().rev().for_each(|b| remove(app, b));
     popup::ALL.iter().for_each(|p| p.destroy(app));
     preview::destroy(app);
-    for label in ["dockmenu", "dock"] {
-        if let Some(w) = app.get_webview_window(label) {
-            let _ = w.destroy();
-        }
+    if let Some(w) = app.get_webview_window("dockmenu") {
+        let _ = w.destroy();
     }
 }
 
@@ -178,7 +257,8 @@ fn start(app: AppHandle) {
         let mut index = Index::default();
         let mut start_apps = Vec::new();
         let mut read_at: Option<Instant> = None;
-        let mut covered_since: Option<Instant> = None;
+        let mut covered_since: Vec<Option<Instant>> = Vec::new();
+        let mut synced: Option<Instant> = None;
         let mut replaced = None;
         let mut move_widget: Option<Instant> = None;
         loop {
@@ -202,12 +282,19 @@ fn start(app: AppHandle) {
                 continue;
             }
             std::thread::sleep(Duration::from_millis(60));
-            let (full, hide, replace) = {
+            let (full, hide, replace, all) = {
                 let state = app.state::<AppState>();
                 let s = state.settings.lock().unwrap();
-                (s.dock_full, s.dock_hide, s.dock_replace)
+                (s.dock_full, s.dock_hide, s.dock_replace, s.dock_all_screens)
             };
-            place(full, hide, replace, &mut covered_since);
+            let screens = screens();
+            let count = if all { screens.len() } else { screens.len().min(1) };
+            // Écran branché ou débranché. En cas d'échec, on ne réessaie pas à chaque passage.
+            if count > 0 && BARS.lock().unwrap().len() != count && synced.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
+                sync(&app, count, full);
+                synced = Some(Instant::now());
+            }
+            place(&screens, full, hide, replace, &mut covered_since);
             preview::tick();
 
             // Un relevé de secours toutes les 2 s, au cas où un changement n'aurait pas été signalé.
@@ -243,14 +330,14 @@ fn start(app: AppHandle) {
                 changed
             };
             if changed {
-                let _ = app.emit_to("dock", "dock-apps", &apps);
+                emit(&app, "dock-apps", &apps);
             }
         }
     });
 }
 
 fn is_ours(h: isize) -> bool {
-    h == DOCK.load(Ordering::SeqCst) || h == MENU.load(Ordering::SeqCst) || h == preview::raw() || popup::ALL.iter().any(|p| h == p.raw())
+    BARS.lock().unwrap().iter().any(|b| b.raw == h) || h == MENU.load(Ordering::SeqCst) || h == preview::raw() || popup::ALL.iter().any(|p| h == p.raw())
 }
 
 /// Bureau et barre des tâches de Windows.
@@ -263,7 +350,46 @@ fn is_shell(h: HWND) -> bool {
     )
 }
 
-/// Bas de `work` : la zone de travail de l'écran principal, juste au-dessus de la barre de Windows,
+struct Screen {
+    area: RECT,
+    work: RECT,
+    scale: f64,
+    primary: bool,
+}
+
+/// Écrans branchés, le principal en premier, puis de gauche à droite.
+fn screens() -> Vec<Screen> {
+    unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, list: LPARAM) -> BOOL {
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetMonitorInfoW(m, &mut info).as_bool() {
+            let (mut x, mut y) = (96, 96);
+            let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut x, &mut y);
+            (*(list.0 as *mut Vec<Screen>)).push(Screen {
+                area: info.rcMonitor,
+                work: info.rcWork,
+                scale: x.max(96) as f64 / 96.0,
+                primary: info.dwFlags & MONITORINFOF_PRIMARY != 0,
+            });
+        }
+        true.into()
+    }
+    let mut list: Vec<Screen> = Vec::new();
+    let _ = unsafe { EnumDisplayMonitors(HDC::default(), None, Some(each), LPARAM(&mut list as *mut _ as isize)) };
+    list.sort_by_key(|s| (!s.primary, s.area.left, s.area.top));
+    // Pour essayer à deux écrans avec un seul : ses deux moitiés comptent chacune pour un.
+    if cfg!(debug_assertions) && list.len() == 1 && std::env::var_os("KIOSKY_SPLIT_SCREEN").is_some() {
+        let s = &mut list[0];
+        let middle = (s.area.left + s.area.right) / 2;
+        let half = |r: RECT| RECT { left: middle, ..r };
+        let second = Screen { area: half(s.area), work: half(s.work), scale: s.scale, primary: false };
+        s.area.right = middle;
+        s.work.right = middle;
+        list.push(second);
+    }
+    list
+}
+
+/// Bas de `work` : la zone de travail d'un écran, juste au-dessus de la barre de Windows,
 /// ou l'écran entier quand elle est masquée.
 fn target(work: &RECT, scale: f64, size: (f64, f64), full: bool) -> RECT {
     let gap = if full { 0 } else { (GAP * scale).round() as i32 };
@@ -294,30 +420,43 @@ fn covered(place: &RECT) -> bool {
     ok.is_ok() && overlaps(&r, place)
 }
 
-/// Tient la barre à sa place, et la montre ou la cache.
-fn place(full: bool, hide: bool, replace: bool, covered_since: &mut Option<Instant>) {
-    let raw = DOCK.load(Ordering::SeqCst);
-    let size = *SIZE.lock().unwrap();
-    if raw == 0 || size.1 == 0.0 {
+/// Tient les barres à leur place, et les montre ou les cache.
+fn place(screens: &[Screen], full: bool, hide: bool, replace: bool, covered_since: &mut Vec<Option<Instant>>) {
+    let bars: Vec<Bar> = {
+        let mut bars = BARS.lock().unwrap();
+        bars.iter_mut().zip(screens).for_each(|(b, s)| b.screen = s.area);
+        bars.clone()
+    };
+    let sizes = SIZES.lock().unwrap().clone();
+    if !bars.first().is_some_and(|b| sizes.contains_key(&b.label)) {
         return; // l'interface n'a pas encore donné sa taille
     }
+    let places: Vec<(usize, &Bar, RECT)> = bars
+        .iter()
+        .zip(screens)
+        .enumerate()
+        .filter_map(|(i, (b, s))| Some((i, b, target(if replace { &s.area } else { &s.work }, s.scale, *sizes.get(&b.label)?, full))))
+        .collect();
+    let allowed = if replace {
+        // Une barre qui s'efface ne réserve rien. Sinon, autant d'écart au-dessus qu'en dessous.
+        let strip = |b: &Bar, r: &RECT| RECT { top: r.top - (b.screen.bottom - r.bottom), ..b.screen };
+        let strips: Vec<_> = places.iter().filter(|_| !hide).map(|(_, b, r)| (b.raw, strip(b, r))).collect();
+        taskbar::hold(&strips, bars.len() > 1)
+    } else {
+        taskbar::show();
+        true
+    };
+    covered_since.resize(bars.len(), None);
+    for (i, bar, want) in places {
+        // Remontrée un instant, la barre de Windows prend la place de la nôtre sur l'écran principal seulement.
+        place_one(bar, want, i > 0 || allowed, hide, i == 0 && replace, &mut covered_since[i]);
+    }
+}
+
+fn place_one(bar: &Bar, want: RECT, allowed: bool, hide: bool, replaces: bool, covered_since: &mut Option<Instant>) {
+    let (raw, screen) = (bar.raw, bar.screen);
     let own = HWND(raw as _);
     unsafe {
-        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-        if !GetMonitorInfoW(MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY), &mut info).as_bool() {
-            return;
-        }
-        let screen = info.rcMonitor;
-        let base = if replace { screen } else { info.rcWork };
-        let want = target(&base, GetDpiForWindow(own).max(96) as f64 / 96.0, size, full);
-        let allowed = if replace {
-            // Une barre qui s'efface ne réserve rien. Sinon, autant d'écart au-dessus qu'en dessous.
-            let height = (want.bottom - want.top) + 2 * (screen.bottom - want.bottom);
-            taskbar::hold(raw, &screen, (!hide).then_some(height))
-        } else {
-            taskbar::show();
-            true
-        };
         let mut now = RECT::default();
         let _ = GetWindowRect(own, &mut now);
         if now != want {
@@ -328,10 +467,12 @@ fn place(full: bool, hide: bool, replace: bool, covered_since: &mut Option<Insta
         let visible = IsWindowVisible(own).as_bool();
         let mut cursor = POINT::default();
         let _ = GetCursorPos(&mut cursor);
-        let at_edge = cursor.y >= screen.bottom - 2 && (screen.left..screen.right).contains(&cursor.x);
+        let at_edge = contains(&RECT { top: screen.bottom - 2, ..screen }, &cursor);
         // Barre affichée : elle reste tant que la souris est dessus, ou entre elle et le bord.
         let over = visible && cursor.y >= want.top && cursor.y < screen.bottom && (want.left..want.right).contains(&cursor.x);
-        let menu = !MENU_OPEN.lock().unwrap().0.is_empty() || popup::ALL.iter().any(|p| p.is_open());
+        let menu = (*ANCHOR.lock().unwrap() == bar.label
+            && (!MENU_OPEN.lock().unwrap().0.is_empty() || popup::ALL.iter().any(|p| p.is_open())))
+            || preview::is_open(&bar.label);
         let show = if !allowed || widget::fullscreen_app(raw) {
             false
         } else if !hide || at_edge || over || menu || !covered(&want) {
@@ -341,7 +482,9 @@ fn place(full: bool, hide: bool, replace: bool, covered_since: &mut Option<Insta
             // Un court délai : passer d'une fenêtre à l'autre ne fait pas clignoter la barre.
             covered_since.get_or_insert_with(Instant::now).elapsed() < Duration::from_millis(350)
         };
-        taskbar::set_replaced_by(replace.then_some((want, screen.left, screen.right)), !show);
+        if bar.label == "dock" {
+            taskbar::set_replaced_by(replaces.then_some((want, screen.left, screen.right)), !show);
+        }
         if show != visible {
             let _ = ShowWindowAsync(own, if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
             if show {
@@ -358,16 +501,17 @@ pub fn get_dock_apps() -> Vec<App> {
     APPS.lock().unwrap().clone()
 }
 
-/// Taille du contenu de la barre ; le fil de suivi la place au prochain passage.
+/// Taille du contenu d'une barre ; le fil de suivi la place au prochain passage.
 #[tauri::command]
-pub fn fit_dock(width: f64, height: f64) {
-    *SIZE.lock().unwrap() = (width, height);
+pub fn fit_dock(window: WebviewWindow, width: f64, height: f64) {
+    SIZES.lock().unwrap().insert(window.label().to_string(), (width, height));
 }
 
 /// Ouvre un menu au-dessus d'un élément de la barre, ou le ferme s'il est déjà ouvert pour lui.
 #[tauri::command]
-pub fn open_dock_menu(app: AppHandle, key: String, center: f64, items: serde_json::Value) {
+pub fn open_dock_menu(app: AppHandle, window: WebviewWindow, key: String, center: f64, items: serde_json::Value) {
     preview::hide();
+    let key = format!("{} {key}", window.label());
     let open = MENU_OPEN.lock().unwrap().0 == key;
     let just_closed =
         MENU_CLOSED.lock().unwrap().take().is_some_and(|(k, at)| k == key && at.elapsed() < Duration::from_millis(400));
@@ -375,6 +519,7 @@ pub fn open_dock_menu(app: AppHandle, key: String, center: f64, items: serde_jso
         hide_menu(&app);
         return;
     }
+    *ANCHOR.lock().unwrap() = window.label().to_string();
     *MENU_OPEN.lock().unwrap() = (key, center);
     let _ = app.emit_to("dockmenu", "dock-menu", items);
 }
@@ -383,7 +528,8 @@ pub fn open_dock_menu(app: AppHandle, key: String, center: f64, items: serde_jso
 #[tauri::command]
 pub fn place_dock_menu(app: AppHandle, width: f64, height: f64) -> Result<(), String> {
     let (key, center) = MENU_OPEN.lock().unwrap().clone();
-    let (Some(menu), Some(dock)) = (app.get_webview_window("dockmenu"), app.get_webview_window("dock")) else {
+    let bar = ANCHOR.lock().unwrap().clone();
+    let (Some(menu), Some(dock)) = (app.get_webview_window("dockmenu"), app.get_webview_window(&bar)) else {
         return Ok(());
     };
     if key.is_empty() {

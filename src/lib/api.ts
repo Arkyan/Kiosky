@@ -35,6 +35,7 @@ export type Settings = {
   dock_hide: boolean;
   dock_replace: boolean;
   dock_winkey: boolean;
+  dock_all_screens: boolean;
   dock_pins: { id: string; name: string }[];
   dock_items: string[];
   update_check: boolean;
