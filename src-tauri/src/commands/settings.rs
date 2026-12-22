@@ -58,8 +58,8 @@ pub fn save_settings(app: AppHandle, state: State<'_, AppState>, mut settings: S
     let widget_changed = (old.widget_enabled, &old.widget_items, &old.widget_order, &old.widget_mode, old.widget_vertical, old.widget_opacity)
         != (settings.widget_enabled, &settings.widget_items, &settings.widget_order, &settings.widget_mode, settings.widget_vertical, settings.widget_opacity);
     // Les modules désactivés disparaissent aussi de la barre des tâches.
-    let dock_changed = (old.dock_active(), old.dock_full, old.dock_hide, &old.dock_pins, &old.dock_items, &old.disabled_modules)
-        != (settings.dock_active(), settings.dock_full, settings.dock_hide, &settings.dock_pins, &settings.dock_items, &settings.disabled_modules);
+    let dock_changed = (old.dock_active(), old.dock_full, old.dock_hide, old.dock_replace, old.dock_winkey, old.dock_all_screens, old.dock_tray, &old.dock_pins, &old.dock_items, &old.disabled_modules)
+        != (settings.dock_active(), settings.dock_full, settings.dock_hide, settings.dock_replace, settings.dock_winkey, settings.dock_all_screens, settings.dock_tray, &settings.dock_pins, &settings.dock_items, &settings.disabled_modules);
     *state.settings.lock().unwrap() = settings.clone();
     if widget_changed {
         apply_widget(&app, &settings);

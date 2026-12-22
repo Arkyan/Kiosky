@@ -12,6 +12,7 @@ use windows::Win32::Graphics::Gdi::{
     DIB_RGB_COLORS, HBITMAP,
 };
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, HICON, ICONINFO};
 use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_ICONONLY};
 
 /// Taille demandée : nette sur un écran haute densité, affichée en 32 px.
@@ -94,6 +95,28 @@ fn bitmap_rgba(hbmp: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
             }
         }
         Some((w as u32, h as u32, px))
+    }
+}
+
+/// Image d'une icône de Windows (HICON), en data URL.
+pub fn from_handle(icon: isize) -> Option<String> {
+    unsafe {
+        let mut info = ICONINFO::default();
+        GetIconInfo(HICON(icon as _), &mut info).ok()?;
+        let mut image = bitmap_rgba(info.hbmColor);
+        if let (Some((w, h, px)), Some((mw, mh, mask))) = (&mut image, bitmap_rgba(info.hbmMask)) {
+            // Icône sans transparence propre : c'est son masque qui la donne (blanc : transparent).
+            if (mw, mh) == (*w, *h) && px.chunks_exact(4).all(|p| p[3] == 255) {
+                for (p, m) in px.chunks_exact_mut(4).zip(mask.chunks_exact(4)) {
+                    if m[0] == 255 {
+                        p[3] = 0;
+                    }
+                }
+            }
+        }
+        let _ = DeleteObject(info.hbmColor);
+        let _ = DeleteObject(info.hbmMask);
+        image.and_then(|(w, h, px)| png_data_url(w, h, &px))
     }
 }
 

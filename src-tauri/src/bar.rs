@@ -62,16 +62,15 @@ pub fn apply_widget(app: &AppHandle, s: &Settings) {
     }
 }
 
-/// À appeler avant de détruire la barre `label`. L'infobulle sert aux deux barres : elle reste si
-/// l'autre est là. Détachée d'abord, sinon Windows la détruirait avec sa propriétaire.
+/// À appeler avant de détruire la barre `label`. L'infobulle sert à toutes : elle reste tant qu'il y
+/// en a une autre. Détachée d'abord, sinon Windows la détruirait avec sa propriétaire.
 pub fn release_tip(app: &AppHandle, label: &str) {
     let Some(tip) = app.get_webview_window("tip") else { return };
     let _ = tip.hide();
     if let Ok(h) = tip.hwnd() {
         widget::set_owner(h.0 as isize, 0);
     }
-    let other = if label == "dock" { "widget" } else { "dock" };
-    if app.get_webview_window(other).is_none() {
+    if !["dock", "widget"].iter().any(|l| *l != label && app.get_webview_window(l).is_some()) {
         let _ = tip.destroy();
     }
 }

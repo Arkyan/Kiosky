@@ -8,8 +8,11 @@
     "picker",
     "widget",
     "tip",
-    "dock",
-    "dockmenu"
+    "dock*",
+    "dockmenu",
+    "start",
+    "control",
+    "preview"
   ],
   "permissions": [
     "core:default",

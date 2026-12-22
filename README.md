@@ -23,7 +23,7 @@ Rust + Tauri 2 pour la logique, Svelte 5 pour l'interface (style Windows 11, Mic
 | **Fichiers bloqués** | « Ce fichier est utilisé par un autre programme » : déposer un fichier ou un dossier pour voir quels programmes le tiennent (et quels fichiers), avec un bouton pour les arrêter |
 | **Réseau** | Adresse locale et adresse publique (IPv4 et IPv6), cartes réseau (passerelle, DNS, MAC, débit de la liaison), test de débit (latence, descendant, montant), résolution d'un nom et vidage du cache DNS, fichier hosts (activer, désactiver, ajouter, annuler la dernière modification) |
 
-**Barre des tâches** (page Barre des tâches, désactivée par défaut) : applications épinglées et fenêtres ouvertes, regroupées par application, dans une barre en bas de l'écran principal, au-dessus de celle de Windows. Clic : ouvrir, activer ou réduire ; clic droit : fenêtres, épingler, fermer ; clic du milieu : nouvelle fenêtre. À droite, au choix : projets, conteneurs Docker, serveurs locaux, SSH, CPU, RAM, heure et date. Centrée ou en pleine largeur, elle peut s'effacer devant la fenêtre utilisée, et se cache en plein écran.
+**Barre des tâches** (page Barre des tâches, désactivée par défaut) : applications épinglées et fenêtres ouvertes, regroupées par application, dans une barre en bas de chaque écran (ou du principal seulement), au-dessus de celle de Windows. Clic : ouvrir, activer ou réduire ; clic droit : fenêtres, épingler, fermer ; clic du milieu : nouvelle fenêtre ; survol : aperçu en direct des fenêtres, à activer ou fermer d'un clic. À droite, au choix : projets, conteneurs Docker, serveurs locaux, SSH, CPU, RAM, batterie, heure et date. Centrée ou en pleine largeur, elle peut s'effacer devant la fenêtre utilisée, et se cache en plein écran. Elle peut aussi remplacer celle de Windows, alors masquée : les icônes de notification passent dans la barre, une flèche remontre un instant celle de Windows, et un petit processus de secours la rétablit si Kiosky s'arrête, même brutalement. Son premier bouton ouvre le menu des applis : grille des applications, recherche de la palette, veille, redémarrage, arrêt. Au choix, la touche Windows l'ouvre à la place du menu Démarrer. Un clic sur l'heure ouvre le centre de contrôle : Wi-Fi, Bluetooth, volume, micro, luminosité, musique en cours, calendrier, minuteur, batterie et alimentation.
 
 **Barre flottante** (Réglages → Barre flottante) : petite barre toujours visible, posée sur la barre des tâches (à gauche ou à droite) ou déplaçable, avec les éléments choisis : CPU, GPU, RAM, réseau, heure, date, batterie, serveurs locaux, tunnels SSH ouverts, conteneurs Docker, mises à jour disponibles, musique en cours (pochette, titre, ⏮ ⏯ ⏭), volume (molette), voyant du micro. Clic sur un élément : son action ; survol : le détail, toujours affiché au-dessus de la barre. Elle se cache quand une application est en plein écran.
 
@@ -79,6 +79,9 @@ src/                     Interface Svelte
   Picker.svelte          Loupe de la pipette
   Widget.svelte          Barre flottante
   Dock.svelte            Barre des tâches de Kiosky, et DockMenu.svelte pour ses menus
+  StartMenu.svelte       Menu des applis : recherche et grille
+  Control.svelte         Centre de contrôle
+  Preview.svelte         Aperçus des fenêtres au survol
   Tip.svelte             Infobulle des deux barres
 scripts/release.ps1      Construction signée, latest.json et release GitHub
 src-tauri/src/
@@ -102,6 +105,12 @@ src-tauri/src/
   ai.rs                  Assistant de la palette (API Claude et Gemini, clés chiffrées par Windows)
   widget.rs              Barre flottante : placement sur la barre des tâches, premier plan (événements Windows), plein écran
   dock.rs                Barre des tâches de Kiosky : placement, masquage, menus, actions
+  startmenu.rs           Menu des applis : liste des applications, touche Windows
+  control.rs             Centre de contrôle : Wi-Fi, Bluetooth, luminosité, minuteur
+  notify.rs              Icônes de notification : interceptées, puis transmises à l'Explorateur
+  preview.rs             Aperçus des fenêtres (miniatures DWM)
+  popup.rs               Fenêtres posées au-dessus de la barre (menu des applis, centre de contrôle)
+  taskbar.rs             Barre des tâches de Windows : masquage, espace réservé, processus de secours
   taskwindows.rs         Fenêtres ouvertes regroupées par application, épinglées de Windows
   launcher.rs            « Ouvrir avec » : Explorateur, terminal, VS Code, JetBrains…
   colorpicker.rs         Pipette : hook souris + capture d'écran (GDI)

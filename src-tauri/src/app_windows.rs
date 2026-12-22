@@ -12,7 +12,11 @@ pub fn window(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
     if let Some(w) = app.get_webview_window(label) {
         return Some(w);
     }
-    let config = app.config().app.windows.iter().find(|w| w.label == label)?.clone();
+    // « dock2 », « dock3 »… : la même barre, sur un autre écran.
+    let extra = label.strip_prefix("dock").is_some_and(|n| n.parse::<u32>().is_ok());
+    let base = if extra { "dock" } else { label };
+    let mut config = app.config().app.windows.iter().find(|w| w.label == base)?.clone();
+    config.label = label.to_string();
     // Fond peint dès la création, dans la couleur de la page : pas de flash blanc à l'ouverture.
     let light = widget::light_theme();
     let (r, g, b) = match (label, light) {
@@ -40,13 +44,13 @@ pub fn window(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
         // Barre et infobulle : petits arrondis ; palette et loupe : arrondis normaux.
         widget::round_corners(raw, matches!(label, "widget" | "tip"));
     }
-    match label {
+    match base {
         // La loupe de la pipette laisse passer la souris.
         "picker" => {
             let _ = w.set_ignore_cursor_events(true);
         }
         // Barres et menu : apparition et disparition sans animation.
-        "widget" | "dock" | "dockmenu" => {
+        "widget" | "dock" | "dockmenu" | "start" | "control" | "preview" => {
             if let Some(raw) = raw {
                 widget::disable_animations(raw);
             }

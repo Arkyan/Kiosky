@@ -62,9 +62,39 @@
   <div class="row">
     <div class="grow">
       <div class="strong">Afficher la barre</div>
-      <div class="small muted">Sur l'écran principal, juste au-dessus de celle de Windows, qui reste en place.</div>
+      <div class="small muted">En bas de l'écran, {s.dock_replace ? "à la place de celle de Windows" : "juste au-dessus de celle de Windows"}.</div>
     </div>
     <Toggle checked={s.dock_enabled} label="Afficher la barre" onchange={(v) => { s.dock_enabled = v; saveSettings(0); }} />
+  </div>
+  <div class="row">
+    <div class="grow">
+      <div class="strong">Remplacer celle de Windows</div>
+      <div class="small muted">La barre de Windows est masquée, et revient dès que Kiosky se ferme, même en cas de plantage. La flèche à droite de la barre la remontre un instant.</div>
+    </div>
+    <Toggle checked={s.dock_replace} label="Remplacer celle de Windows" onchange={(v) => { s.dock_replace = v; saveSettings(0); }} />
+  </div>
+  {#if s.dock_replace}
+    <div class="row">
+      <div class="grow">
+        <div class="strong">Icônes de notification</div>
+        <div class="small muted">Celles de tes applications (Discord, OneDrive…), à droite de la barre. Clics et menus fonctionnent comme dans la barre de Windows. Le Wi-Fi, le volume et la batterie sont dans le centre de contrôle.</div>
+      </div>
+      <Toggle checked={s.dock_tray} label="Icônes de notification" onchange={(v) => { s.dock_tray = v; saveSettings(0); }} />
+    </div>
+  {/if}
+  <div class="row">
+    <div class="grow">
+      <div class="strong">Ouvrir le menu des applis avec la touche Windows</div>
+      <div class="small muted">À la place du menu Démarrer, tant que la barre est affichée. Les autres raccourcis (Win+E, Win+L…) ne changent pas. Le menu s'ouvre aussi avec le premier bouton de la barre.</div>
+    </div>
+    <Toggle checked={s.dock_winkey} label="Ouvrir le menu des applis avec la touche Windows" onchange={(v) => { s.dock_winkey = v; saveSettings(0); }} />
+  </div>
+  <div class="row">
+    <div class="grow">
+      <div class="strong">Sur tous les écrans</div>
+      <div class="small muted">Désactivé, seulement sur l'écran principal.</div>
+    </div>
+    <Toggle checked={s.dock_all_screens} label="Sur tous les écrans" onchange={(v) => { s.dock_all_screens = v; saveSettings(0); }} />
   </div>
   <div class="row">
     <div class="grow">
@@ -76,7 +106,7 @@
   <div class="row">
     <div class="grow">
       <div class="strong">S'effacer devant les fenêtres</div>
-      <div class="small muted">La barre se cache quand la fenêtre utilisée la recouvre. Amène la souris tout en bas de l'écran pour la revoir.</div>
+      <div class="small muted">La barre se cache quand la fenêtre utilisée la recouvre. Amène la souris tout en bas de l'écran pour la revoir. Désactivé, les fenêtres agrandies s'arrêtent au-dessus de la barre{s.dock_replace ? "" : " si elle remplace celle de Windows"}.</div>
     </div>
     <Toggle checked={s.dock_hide} label="S'effacer devant les fenêtres" onchange={(v) => { s.dock_hide = v; saveSettings(0); }} />
   </div>

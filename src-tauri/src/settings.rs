@@ -102,9 +102,20 @@ pub struct Settings {
     pub dock_full: bool,
     /// S'efface quand la fenêtre utilisée passe à sa place
     pub dock_hide: bool,
+    /// Remplace la barre des tâches de Windows, masquée (voir taskbar.rs)
+    pub dock_replace: bool,
+    /// La touche Windows ouvre le menu des applis de Kiosky (voir startmenu.rs)
+    pub dock_winkey: bool,
+    /// Une barre sur chaque écran, plutôt que sur le principal seulement
+    pub dock_all_screens: bool,
+    /// Icônes de notification dans la barre, quand elle remplace celle de Windows
+    pub dock_tray: bool,
     pub dock_pins: Vec<DockPin>,
     /// Éléments affichés à droite (« projects », « docker », « clock »…), dans l'ordre
     pub dock_items: Vec<String>,
+    /// La batterie, venue après coup, a été ajoutée aux éléments déjà enregistrés (absent : pas encore)
+    #[serde(default)]
+    pub dock_battery_added: bool,
     /// Cherche une nouvelle version au lancement, puis de temps en temps
     pub update_check: bool,
     /// Applications dont on ne propose plus la mise à jour (identifiants winget)
@@ -186,8 +197,13 @@ impl Default for Settings {
             dock_enabled: false,
             dock_full: false,
             dock_hide: true,
+            dock_replace: false,
+            dock_winkey: false,
+            dock_all_screens: true,
+            dock_tray: true,
             dock_pins: vec![],
-            dock_items: ["projects", "docker", "ports", "ssh", "cpu", "ram", "clock"].iter().map(|s| s.to_string()).collect(),
+            dock_items: ["projects", "docker", "ports", "ssh", "cpu", "ram", "battery", "clock"].iter().map(|s| s.to_string()).collect(),
+            dock_battery_added: true,
             update_check: true,
             updates_ignored: vec![],
             ai_provider: "claude".into(),
@@ -216,6 +232,7 @@ pub fn load(path: &Path) -> (Settings, Option<String>) {
         Ok(None) => return (Settings::default(), None), // premier lancement
         Ok(Some(bytes)) => match serde_json::from_slice::<Settings>(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes)) {
             Ok(mut s) => {
+                add_battery(&mut s);
                 s.ai_claude_model = current_claude_model(&s.ai_claude_model).to_string();
                 return (s, None);
             }
@@ -242,6 +259,14 @@ pub fn load(path: &Path) -> (Settings, Option<String>) {
         }
     };
     (settings, Some(warning))
+}
+
+/// Une seule fois : ensuite, la retirer de la barre est un choix.
+fn add_battery(s: &mut Settings) {
+    if !std::mem::replace(&mut s.dock_battery_added, true) && !s.dock_items.iter().any(|i| i == "battery") {
+        let at = s.dock_items.iter().position(|i| i == "clock").unwrap_or(s.dock_items.len());
+        s.dock_items.insert(at, "battery".into());
+    }
 }
 
 /// Contenu du fichier, None s'il n'existe pas. Quelques essais : OneDrive ou un antivirus peut le
@@ -307,6 +332,17 @@ mod tests {
     }
 
     // Un seul test : UNREAD_FILE est commun à tout le programme.
+    #[test]
+    fn battery_added_once() {
+        let mut s: Settings = serde_json::from_str(r#"{"dock_items":["cpu","clock"]}"#).unwrap();
+        add_battery(&mut s);
+        assert_eq!(s.dock_items, ["cpu", "battery", "clock"]);
+        s.dock_items.remove(1);
+        let mut s: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        add_battery(&mut s);
+        assert_eq!(s.dock_items, ["cpu", "clock"]);
+    }
+
     #[test]
     fn unreadable_settings_are_kept() {
         let dir = std::env::temp_dir().join(format!("kiosky-settings-test-{}", std::process::id()));

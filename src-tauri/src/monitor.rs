@@ -147,14 +147,19 @@ pub fn state() -> MonitorState {
 }
 
 /// Démarre la mesure en continu. `on_sample` est appelé à chaque seconde,
-/// avec les processus les plus gourmands.
-pub fn start(on_sample: impl Fn(&Sample, &TopProcs) + Send + 'static) {
+/// avec les processus les plus gourmands. `detailed` : quelqu'un regarde la carte graphique et les
+/// processus ; sinon, ces relevés, les plus coûteux, ne se font que toutes les 3 s.
+pub fn start(detailed: impl Fn() -> bool + Send + 'static, on_sample: impl Fn(&Sample, &TopProcs) + Send + 'static) {
     std::thread::spawn(move || {
         let mut tracker = ProcTracker::new();
         let gpu_counters = gpu().and_then(|g| GpuCounters::open(&g));
         let mut last_cpu = cpu_times();
         let mut last_net = net_octets();
         let mut last_at = Instant::now();
+        let mut detail_at = Instant::now();
+        let mut g = GpuSample::default();
+        let mut top = TopProcs::default();
+        let mut turn = 0u32;
         loop {
             std::thread::sleep(Duration::from_secs(1));
             let now = Instant::now();
@@ -177,7 +182,14 @@ pub fn start(on_sample: impl Fn(&Sample, &TopProcs) + Send + 'static) {
             last_net = net;
 
             let (mem_used, mem_total) = memory();
-            let g = gpu_counters.as_ref().map(|c| c.sample()).unwrap_or_default();
+            let refresh = turn % 3 == 0 || detailed();
+            turn = turn.wrapping_add(1);
+            if refresh {
+                g = gpu_counters.as_ref().map(|c| c.sample()).unwrap_or_default();
+                top = tracker.sample(detail_at.elapsed().as_secs_f64().max(0.001), &g.by_pid);
+                detail_at = Instant::now();
+                *top_store().lock().unwrap() = top.clone();
+            }
             let sample =
                 Sample { cpu, mem_used, mem_total, net_down, net_up, gpu: g.usage, gpu_mem: g.mem, gpu_temp: g.temp };
             {
@@ -187,8 +199,6 @@ pub fn start(on_sample: impl Fn(&Sample, &TopProcs) + Send + 'static) {
                 }
                 h.push_back(sample.clone());
             }
-            let top = tracker.sample(secs, &g.by_pid);
-            *top_store().lock().unwrap() = top.clone();
             on_sample(&sample, &top);
         }
     });

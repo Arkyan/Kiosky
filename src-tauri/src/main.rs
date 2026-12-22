@@ -11,6 +11,7 @@ mod cleaner;
 mod colorpicker;
 mod commands;
 mod containers;
+mod control;
 mod converter;
 mod devtools;
 mod dock;
@@ -23,14 +24,19 @@ mod media;
 mod migration;
 mod monitor;
 mod network;
+mod notify;
+mod popup;
 mod ports;
+mod preview;
 mod projects;
 mod search;
 mod settings;
 mod shell;
 mod shortcuts;
 mod ssh;
+mod startmenu;
 mod startup;
+mod taskbar;
 mod taskwindows;
 mod tray;
 mod units;
@@ -47,7 +53,14 @@ use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_global_shortcut::ShortcutState;
 
 fn main() {
+    // Processus de secours de la barre de Windows : ni fenêtre, ni instance unique.
+    if taskbar::run_guard() {
+        return;
+    }
     tauri::Builder::default()
+        // Sinon, l'écoute du clavier (expander.rs) ne reçoit plus rien quand une fenêtre de Kiosky a le focus :
+        // la touche Windows ne refermerait pas le menu des applis.
+        .device_event_filter(tauri::DeviceEventFilter::Always)
         // Doit être le premier plugin : une seule instance de l'app à la fois.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_autostart::init(
@@ -70,6 +83,7 @@ fn main() {
             let path = dir.join("settings.json");
             let (settings, warning) = settings::load(&path);
 
+            taskbar::init(&dir, settings.dock_active() && settings.dock_replace);
             migration::remove_old_autostart();
             expander::start();
             expander::configure(settings.expander_active(), &settings.snippets);
@@ -90,7 +104,12 @@ fn main() {
             }
 
             let handle = app.handle().clone();
-            monitor::start(move |sample, top| {
+            let watcher = handle.clone();
+            let detailed = move || {
+                let widget = watcher.state::<AppState>().settings.lock().unwrap().widget_enabled;
+                widget || watcher.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false))
+            };
+            monitor::start(detailed, move |sample, top| {
                 let (tooltip, gauge) = {
                     let s = handle.state::<AppState>();
                     let s = s.settings.lock().unwrap();
@@ -108,8 +127,8 @@ fn main() {
                 let _ = handle.emit_to("main", "monitor-top", top);
                 let _ = handle.emit_to("widget", "monitor-sample", sample);
                 let _ = handle.emit_to("widget", "monitor-top", top);
-                let _ = handle.emit_to("dock", "monitor-sample", sample);
-                let _ = handle.emit_to("dock", "monitor-top", top);
+                dock::emit_visible(&handle, "monitor-sample", sample);
+                dock::emit_visible(&handle, "monitor-top", top);
                 bar::widget_tick(&handle);
             });
 
@@ -157,6 +176,10 @@ fn main() {
                         dock::hide_menu(w.app_handle());
                     }
                 });
+            }
+            // Menu des applis et centre de contrôle : comme la palette.
+            WindowEvent::Focused(false) if matches!(window.label(), "start" | "control") => {
+                popup::on_blur(window.app_handle(), window.label());
             }
             WindowEvent::Moved(pos) if window.label() == "widget" => bar::on_moved(window.app_handle(), pos.x, pos.y),
             _ => {}
@@ -256,6 +279,20 @@ fn main() {
             dock::close_dock_menu,
             dock::dock_action,
             dock::import_dock_pins,
+            startmenu::get_start_apps,
+            startmenu::hide_start_menu,
+            notify::get_dock_tray,
+            notify::dock_tray_click,
+            preview::show_preview,
+            preview::place_preview,
+            preview::hide_preview,
+            control::get_control,
+            control::set_radio,
+            control::set_brightness,
+            control::get_timer,
+            control::set_timer,
+            control::fit_control,
+            control::hide_control,
             commands::audio::media_control,
             commands::audio::get_volume,
             commands::settings::get_autostart,
@@ -283,6 +320,7 @@ fn main() {
             // Aucun tunnel SSH ne doit survivre à Kiosky.
             if let RunEvent::Exit = event {
                 ssh::stop_all();
+                taskbar::quit();
             }
         });
 }

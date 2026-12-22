@@ -33,6 +33,10 @@ export type Settings = {
   dock_enabled: boolean;
   dock_full: boolean;
   dock_hide: boolean;
+  dock_replace: boolean;
+  dock_winkey: boolean;
+  dock_all_screens: boolean;
+  dock_tray: boolean;
   dock_pins: { id: string; name: string }[];
   dock_items: string[];
   update_check: boolean;
@@ -47,6 +51,14 @@ export type Settings = {
   ssh_projects: SshProject[];
 };
 export type DockWindow = { hwnd: number; title: string; active: boolean; minimized: boolean };
+export type Control = { wifi: boolean | null; wifi_name: string; bluetooth: boolean | null; brightness: number | null };
+/** Minuteur : `ends` en ms Unix (0 : aucun), `total` en secondes */
+export type Timer = { ends: number; total: number; done: boolean };
+/** Icône de notification d'une application */
+export type TrayIcon = { id: number; tip: string; image: string };
+/** Fenêtre à montrer en aperçu ; `width` à 0 : pas d'image (réduite) */
+export type PreviewWindow = { hwnd: number; title: string; width: number; height: number };
+export type StartApp = { name: string; action: string };
 export type DockApp = { id: string; name: string; pinned: boolean; windows: DockWindow[] };
 /** Ligne d'un menu de la barre des tâches : une action, un séparateur (`sep`) ou un simple texte. */
 export type DockMenuItem = {
@@ -345,6 +357,21 @@ export const api = {
   placeDockMenu: (width: number, height: number) => invoke<void>("place_dock_menu", { width, height }),
   closeDockMenu: () => invoke<void>("close_dock_menu"),
   dockAction: (action: string) => invoke<void>("dock_action", { action }),
+  getStartApps: () => invoke<StartApp[]>("get_start_apps"),
+  hideStartMenu: () => invoke<void>("hide_start_menu"),
+  getDockTray: () => invoke<TrayIcon[]>("get_dock_tray"),
+  dockTrayClick: (id: number, button: string) => invoke<void>("dock_tray_click", { id, button }),
+  showPreview: (id: string, center: number) => invoke<void>("show_preview", { id, center }),
+  placePreview: (id: string, width: number, height: number, slots: { hwnd: number; x: number; y: number; width: number; height: number }[]) =>
+    invoke<void>("place_preview", { id, width, height, slots }),
+  hidePreview: () => invoke<void>("hide_preview"),
+  getControl: () => invoke<Control>("get_control"),
+  setRadio: (kind: "wifi" | "bluetooth", on: boolean) => invoke<void>("set_radio", { kind, on }),
+  setBrightness: (level: number) => invoke<void>("set_brightness", { level }),
+  getTimer: () => invoke<Timer>("get_timer"),
+  setTimer: (seconds: number) => invoke<void>("set_timer", { seconds }),
+  fitControl: (height: number) => invoke<void>("fit_control", { height }),
+  hideControl: () => invoke<void>("hide_control"),
   importDockPins: () => invoke<number>("import_dock_pins"),
   mediaControl: (action: "toggle" | "next" | "prev") => invoke<void>("media_control", { action }),
   getVolume: () => invoke<{ volume: number; muted: boolean }>("get_volume"),
