@@ -68,9 +68,9 @@
   // ─── Assistant ───
 
   const CLAUDE_MODELS = [
-    { id: "claude-opus-5-5", label: "Claude Opus 5.5 (le plus capable)" },
-    { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5 (plus rapide, moins cher)" },
-    { id: "claude-haiku-4-5", label: "Claude Haiku 4.5 (le plus rapide)" },
+    { id: "claude-opus-5-6", label: "Claude Opus 5.6 (le plus capable)" },
+    { id: "claude-sonnet-5-6", label: "Claude Sonnet 5.6 (plus rapide, moins cher)" },
+    { id: "claude-haiku-5-5", label: "Claude Haiku 5.5 (le plus rapide)" },
   ];
   const PROVIDERS = {
     claude: { name: "Claude", url: "https://platform.claude.com/settings/keys", site: "platform.claude.com" },

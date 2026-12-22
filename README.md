@@ -79,7 +79,12 @@ src/                     Interface Svelte
   Tip.svelte             Infobulle de la barre flottante
 scripts/release.ps1      Construction signée, latest.json et release GitHub
 src-tauri/src/
-  main.rs                Fenêtres, zone de notification, raccourci, commandes
+  main.rs                Démarrage de l'application, liste des commandes
+  app_windows.rs         Création et affichage des fenêtres
+  bar.rs / tray.rs       Fenêtres de la barre flottante, icône de la zone de notification
+  shortcuts.rs           Raccourcis globaux et ce qu'ils déclenchent
+  migration.rs           Reprise des réglages des anciens noms de l'application
+  commands/              Commandes appelées par l'interface, par domaine
   search.rs              Recherche de la palette (Get-StartApps, score, usage)
   shell.rs               Commandes « > » de la palette (PowerShell, délai max 20 s)
   converter.rs           Moteurs de conversion (devises, heures, encodages…)
@@ -106,7 +111,16 @@ src-tauri/src/
   settings.rs            Réglages JSON dans %APPDATA%\com.kiosky.desktop
 ```
 
+### Ajouter un module
+
+1. Sa page dans `src/pages/`, et une ligne dans `src/lib/modules.ts` (barre latérale, réglages et affichage en découlent).
+2. Sa ligne dans `PAGES` (`search.rs`), pour la palette : `cargo test` signale un oubli.
+3. Sa logique dans `src-tauri/src/`, ses commandes dans `commands/`, déclarées dans `main.rs` et `src/lib/api.ts`.
+
 ## Bon à savoir
+
+- Si `settings.json` est illisible, Kiosky repart des réglages par défaut, le signale, et garde l'ancien
+  fichier à côté sous le nom `settings-illisible-<date>.json`.
 
 - Fermer la fenêtre la **cache** seulement. Pour quitter : clic droit sur l'icône → Quitter.
 - Les **temps de démarrage** et la modification des éléments « machine » demandent les droits admin

@@ -5,56 +5,14 @@
   import { api } from "./lib/api";
   import { store, loadSettings } from "./lib/settings.svelte";
   import { MODULES } from "./lib/modules";
-  import ConverterPage from "./pages/ConverterPage.svelte";
-  import ExpanderPage from "./pages/ExpanderPage.svelte";
-  import MixerPage from "./pages/MixerPage.svelte";
-  import StartupPage from "./pages/StartupPage.svelte";
   import SettingsPage from "./pages/SettingsPage.svelte";
-  import ColorPage from "./pages/ColorPage.svelte";
-  import CleanerPage from "./pages/CleanerPage.svelte";
-  import PortsPage from "./pages/PortsPage.svelte";
-  import NetworkPage from "./pages/NetworkPage.svelte";
-  import SshPage from "./pages/SshPage.svelte";
-  import DevToolsPage from "./pages/DevToolsPage.svelte";
-  import LocksPage from "./pages/LocksPage.svelte";
-  import MonitorPage from "./pages/MonitorPage.svelte";
-  import FoldersPage from "./pages/FoldersPage.svelte";
-  import ProjectsPage from "./pages/ProjectsPage.svelte";
-  import EnvPage from "./pages/EnvPage.svelte";
-  import ContainersPage from "./pages/ContainersPage.svelte";
-  import UpdatesPage from "./pages/UpdatesPage.svelte";
-
-  type Page =
-    | "converter"
-    | "expander"
-    | "color"
-    | "mixer"
-    | "monitor"
-    | "startup"
-    | "cleaner"
-    | "ports"
-    | "network"
-    | "ssh"
-    | "devtools"
-    | "locks"
-    | "folders"
-    | "projects"
-    | "env"
-    | "containers"
-    | "updates"
-    | "settings";
 
   // Modules désactivés dans les réglages : retirés de la barre latérale.
-  const nav = $derived(
-    MODULES.filter((m) => m.id === "converter" || !store.s?.disabled_modules.includes(m.id)) as {
-      id: Page;
-      label: string;
-      icon: string;
-      group: string;
-    }[],
-  );
+  const nav = $derived(MODULES.filter((m) => m.id === "converter" || !store.s?.disabled_modules.includes(m.id)));
 
-  let page = $state<Page>("converter");
+  /** Identifiant d'un module, ou « settings » */
+  let page = $state("converter");
+  const Page = $derived(MODULES.find((m) => m.id === page)?.page ?? SettingsPage);
 
   // La page affichée vient d'être désactivée : retour au convertisseur.
   $effect(() => {
@@ -62,15 +20,23 @@
   });
   let loadError = $state("");
   let updateReady = $state(false);
+  /** Réglages illisibles au lancement (message de Rust) */
+  let warning = $state<string | null>(null);
+
+  function dismissWarning() {
+    warning = null;
+    api.dismissSettingsWarning();
+  }
 
   onMount(() => {
     loadSettings().catch((e) => (loadError = String(e)));
+    api.settingsWarning().then((w) => (warning = w));
     // La palette peut ouvrir une page (« nettoyage », « ports »…).
     const unSettings = listen("settings-changed", () => loadSettings());
     api.pendingUpdate().then((u) => (updateReady = !!u));
     const unUpdate = listen("update-available", (e) => (updateReady = !!e.payload));
     const un = listen<string>("navigate", (e) => {
-      const target = e.payload as Page;
+      const target = e.payload;
       if (target === "settings" || nav.some((n) => n.id === target)) page = target;
     });
     return () => {
@@ -115,6 +81,12 @@
   </aside>
 
   <main class="content">
+    {#if warning}
+      <div class="banner error warning">
+        <span>{warning}</span>
+        <button class="btn" onclick={dismissWarning}>Compris</button>
+      </div>
+    {/if}
     {#if loadError}
       <div class="banner error">Impossible de charger les réglages : {loadError}</div>
     {:else if !store.s}
@@ -122,43 +94,7 @@
     {:else}
       {#key page}
         <div class="page">
-          {#if page === "converter"}
-            <ConverterPage />
-          {:else if page === "expander"}
-            <ExpanderPage />
-          {:else if page === "mixer"}
-            <MixerPage />
-          {:else if page === "startup"}
-            <StartupPage />
-          {:else if page === "color"}
-            <ColorPage />
-          {:else if page === "cleaner"}
-            <CleanerPage />
-          {:else if page === "ports"}
-            <PortsPage />
-          {:else if page === "network"}
-            <NetworkPage />
-          {:else if page === "ssh"}
-            <SshPage />
-          {:else if page === "devtools"}
-            <DevToolsPage />
-          {:else if page === "locks"}
-            <LocksPage />
-          {:else if page === "monitor"}
-            <MonitorPage />
-          {:else if page === "folders"}
-            <FoldersPage />
-          {:else if page === "projects"}
-            <ProjectsPage />
-          {:else if page === "env"}
-            <EnvPage />
-          {:else if page === "containers"}
-            <ContainersPage />
-          {:else if page === "updates"}
-            <UpdatesPage />
-          {:else}
-            <SettingsPage />
-          {/if}
+          <Page />
         </div>
       {/key}
     {/if}
@@ -284,6 +220,12 @@
     border-top: 1px solid var(--stroke);
   }
 
+  .warning {
+    justify-content: space-between;
+    max-width: 920px;
+    margin: 0 auto 20px;
+    overflow-wrap: anywhere;
+  }
   .page {
     max-width: 920px;
     margin: 0 auto;

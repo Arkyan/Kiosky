@@ -222,6 +222,8 @@ export type StartupReport = {
 
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
+  settingsWarning: () => invoke<string | null>("get_settings_warning"),
+  dismissSettingsWarning: () => invoke<void>("dismiss_settings_warning"),
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
 
   convert: (input: string) => invoke<ConvResult[]>("convert", { input }),

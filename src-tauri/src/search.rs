@@ -510,7 +510,23 @@ pub fn home(settings: &Settings, projects: &[crate::projects::Project]) -> Vec<C
 
 #[cfg(test)]
 mod tests {
-    use super::{fold, score_text};
+    use super::{fold, score_text, PAGES};
+
+    /// Un module ajouté dans l'interface doit aussi se trouver depuis la palette.
+    #[test]
+    fn pages_match_interface() {
+        let source = include_str!("../../src/lib/modules.ts");
+        let list = source.split("export const MODULES").nth(1).unwrap().split("];").next().unwrap();
+        let mut modules: Vec<&str> =
+            list.lines().filter_map(|l| l.trim().strip_prefix("{ id: \"")?.split('"').next()).collect();
+        // Le convertisseur est la palette elle-même ; les réglages ne sont pas un module.
+        modules.retain(|m| *m != "converter");
+        modules.push("settings");
+        modules.sort();
+        let mut pages: Vec<&str> = PAGES.iter().map(|(id, _, _)| *id).collect();
+        pages.sort();
+        assert_eq!(pages, modules);
+    }
 
     #[test]
     fn scoring() {

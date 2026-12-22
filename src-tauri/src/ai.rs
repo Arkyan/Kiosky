@@ -188,7 +188,16 @@ fn http_error(status: u16, body: &str, provider: &str) -> String {
 }
 
 /// Modèles qui acceptent le repli automatique quand une demande est déclinée.
-const CLAUDE_FALLBACK: &[&str] = &["claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"];
+/// (Haiku 5.5 n'en a pas.)
+const CLAUDE_FALLBACK: &[&str] = &[
+    "claude-fable-5-2",
+    "claude-fable-5-1",
+    "claude-opus-5-6",
+    "claude-opus-5-5",
+    "claude-opus-5",
+    "claude-sonnet-5-6",
+    "claude-sonnet-5-5",
+];
 
 fn claude_request(key: &str, model: &str, messages: &[ChatMessage]) -> reqwest::RequestBuilder {
     let mut body = json!({
@@ -202,8 +211,8 @@ fn claude_request(key: &str, model: &str, messages: &[ChatMessage]) -> reqwest::
         .post("https://api.anthropic.com/v1/messages")
         .header("x-api-key", key)
         .header("anthropic-version", "2023-06-01");
-    // Haiku 4.5 ne connaît pas le réglage d'effort. Ailleurs, « low » : des réponses rapides et courtes.
-    if !model.contains("haiku") {
+    // « low » : des réponses rapides et courtes. Haiku 4.5 ne connaît pas ce réglage.
+    if model != "claude-haiku-4-5" {
         body["output_config"] = json!({ "effort": "low" });
     }
     if CLAUDE_FALLBACK.contains(&model) {
@@ -324,6 +333,19 @@ mod tests {
         assert!(matches!(claude_event(&refusal), Event::Error(_)));
         let error = json!({"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}});
         assert_eq!(claude_event(&error), Event::Error("Overloaded".into()));
+    }
+
+    #[test]
+    fn claude_request_options() {
+        let body = |model: &str| -> Value {
+            let request = claude_request("clé", model, &[]).build().unwrap();
+            serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap()
+        };
+        let opus = body("claude-opus-5-6");
+        assert_eq!((&opus["fallbacks"], &opus["output_config"]["effort"]), (&json!("default"), &json!("low")));
+        let haiku = body("claude-haiku-5-5");
+        assert!(haiku["fallbacks"].is_null() && haiku["output_config"]["effort"] == "low");
+        assert!(body("claude-haiku-4-5")["output_config"].is_null());
     }
 
     #[test]

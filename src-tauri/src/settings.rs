@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -164,7 +165,7 @@ impl Default for Settings {
             update_check: true,
             updates_ignored: vec![],
             ai_provider: "claude".into(),
-            ai_claude_model: "claude-opus-5-5".into(),
+            ai_claude_model: "claude-opus-5-6".into(),
             ai_gemini_model: "gemini-flash-latest".into(),
             ssh_tunnels: vec![],
             ssh_projects: vec![],
@@ -175,22 +176,148 @@ impl Default for Settings {
 pub struct AppState {
     pub settings: Mutex<Settings>,
     pub path: PathBuf,
+    /// Réglages illisibles au lancement : message montré jusqu'à ce que l'utilisateur le ferme
+    pub warning: Mutex<Option<String>>,
 }
 
-pub fn load(path: &Path) -> Settings {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|txt| serde_json::from_str(&txt).ok())
-        .unwrap_or_default()
+/// Le fichier en place n'a pas pu être lu ni mis de côté : `save` ne doit pas l'écraser.
+static UNREAD_FILE: AtomicBool = AtomicBool::new(false);
+
+/// Lit les réglages. Un fichier illisible n'est jamais écrasé : il est mis de côté, et le second
+/// élément renvoyé explique à l'utilisateur ce qui s'est passé.
+pub fn load(path: &Path) -> (Settings, Option<String>) {
+    let error = match read(path) {
+        Ok(None) => return (Settings::default(), None), // premier lancement
+        Ok(Some(bytes)) => match serde_json::from_slice::<Settings>(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes)) {
+            Ok(mut s) => {
+                s.ai_claude_model = current_claude_model(&s.ai_claude_model).to_string();
+                return (s, None);
+            }
+            Err(e) => e.to_string(),
+        },
+        Err(e) => e.to_string(),
+    };
+    let settings = Settings::default();
+    let warning = match set_aside(path) {
+        Ok(copy) => {
+            // Un fichier sain tout de suite : sans lui, le prochain lancement se croirait le premier.
+            let _ = save(path, &settings);
+            format!(
+                "Tes réglages étaient illisibles ({error}). Kiosky est reparti des réglages par défaut ; l'ancien fichier est gardé ici : {}",
+                copy.display()
+            )
+        }
+        Err(e) => {
+            UNREAD_FILE.store(true, Ordering::SeqCst);
+            format!(
+                "Tes réglages n'ont pas pu être lus ({error}) ni mis de côté ({e}). Kiosky utilise les réglages par défaut, sans toucher au fichier : {}",
+                path.display()
+            )
+        }
+    };
+    (settings, Some(warning))
+}
+
+/// Contenu du fichier, None s'il n'existe pas. Quelques essais : OneDrive ou un antivirus peut le
+/// tenir un court instant.
+fn read(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    let mut tries = 0;
+    loop {
+        match std::fs::read(path) {
+            Ok(bytes) => return Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) if tries >= 5 => return Err(e),
+            Err(_) => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
+    }
+}
+
+/// Renomme le fichier en « settings-illisible-<date>.json », à côté.
+fn set_aside(path: &Path) -> std::io::Result<PathBuf> {
+    let copy = path.with_file_name(format!("settings-illisible-{}.json", chrono::Local::now().format("%Y%m%d-%H%M%S-%3f")));
+    std::fs::rename(path, &copy)?;
+    Ok(copy)
+}
+
+/// Modèles retirés de la liste des réglages → leur successeur dans la même gamme.
+fn current_claude_model(model: &str) -> &str {
+    match model {
+        "claude-opus-5-5" => "claude-opus-5-6",
+        "claude-sonnet-5-5" => "claude-sonnet-5-6",
+        "claude-haiku-4-5" => "claude-haiku-5-5",
+        other => other,
+    }
 }
 
 pub fn save(path: &Path, settings: &Settings) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
+    if UNREAD_FILE.load(Ordering::SeqCst) {
+        if path.exists() {
+            set_aside(path).map_err(|e| format!("Réglages non enregistrés, l'ancien fichier est inaccessible : {e}"))?;
+        }
+        UNREAD_FILE.store(false, Ordering::SeqCst);
+    }
     let json = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
     // Écriture atomique : fichier temporaire puis renommage.
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    fn set_aside_files(dir: &Path) -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).collect();
+        v.retain(|p| p.file_name().unwrap().to_string_lossy().starts_with("settings-illisible-"));
+        v
+    }
+
+    // Un seul test : UNREAD_FILE est commun à tout le programme.
+    #[test]
+    fn unreadable_settings_are_kept() {
+        let dir = std::env::temp_dir().join(format!("kiosky-settings-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+
+        // Premier lancement : rien à signaler.
+        assert!(load(&path).1.is_none());
+
+        // Aller-retour, avec un BOM (fichier retouché dans un éditeur) et un ancien modèle.
+        let s = Settings { palette_shortcut: "Ctrl+K".into(), ai_claude_model: "claude-haiku-4-5".into(), ..Default::default() };
+        save(&path, &s).unwrap();
+        let json = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, format!("\u{feff}{json}")).unwrap();
+        let (read, warning) = load(&path);
+        assert!(warning.is_none());
+        assert_eq!((read.palette_shortcut.as_str(), read.ai_claude_model.as_str()), ("Ctrl+K", "claude-haiku-5-5"));
+
+        // Fichier abîmé : gardé tel quel à côté, et un fichier sain à sa place.
+        std::fs::write(&path, "{ \"snippets\": [").unwrap();
+        assert!(load(&path).1.is_some());
+        let kept = set_aside_files(&dir);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(std::fs::read_to_string(&kept[0]).unwrap(), "{ \"snippets\": [");
+        assert!(load(&path).1.is_none());
+
+        // Fichier tenu par un autre programme : ni lu, ni écrasé, puis mis de côté une fois libéré.
+        std::fs::write(&path, "précieux").unwrap();
+        let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        assert!(load(&path).1.is_some());
+        assert!(save(&path, &s).is_err());
+        drop(lock);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "précieux");
+        save(&path, &s).unwrap();
+        assert!(set_aside_files(&dir).iter().any(|p| std::fs::read_to_string(p).unwrap() == "précieux"));
+        assert_eq!(load(&path).0.palette_shortcut, "Ctrl+K");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
