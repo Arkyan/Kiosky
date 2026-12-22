@@ -18,6 +18,7 @@
   let ports = $state<{ port: number; process: string }[]>([]);
   let tunnels = $state<string[]>([]);
   let docker = $state<DockerState | null>(null);
+  let battery = $state<{ present: boolean; percent: number; charging: boolean } | null>(null);
 
   let tray = $state<TrayIcon[]>([]);
   let timer = $state<Timer>({ ends: 0, total: 0, done: false });
@@ -53,6 +54,7 @@
       for (const p of list) if (p.proto === "TCP" && p.listening && !p.system && !seen.has(p.local_port)) seen.set(p.local_port, p.process);
       ports = [...seen].sort((a, b) => a[0] - b[0]).map(([port, process]) => ({ port, process }));
     }
+    if (items.includes("battery")) battery = await api.getBattery().catch(() => null);
     if (items.includes("ssh")) tunnels = await api.sshTunnelsRunning().catch(() => []);
   }
 
@@ -94,12 +96,21 @@
 
   // ─── Taille : la largeur naturelle du contenu, même si la fenêtre est encore trop étroite ───
 
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /** Une application arrive ou part : son bouton s'ouvre ou se ferme en largeur. */
+  const grow = (_: Element) => ({
+    duration: still || !settings ? 0 : 160,
+    css: (t: number) => `width:${44 * t}px;margin-right:${2 * t - 2}px;opacity:${t};overflow:hidden`,
+  });
+
   let lastSize = "";
   $effect(() => {
-    void [apps, items, ports, tunnels, docker, sample, full, replace, tray.length, timer.ends, timer.done];
+    void [apps, items, ports, tunnels, docker, sample, full, replace, battery?.present, tray.length, timer.ends, timer.done];
     tick().then(() => {
       if (!settings) return;
-      const width = startEl.offsetWidth + appsEl.scrollWidth + modsEl.offsetWidth + 14;
+      // Calculée, pas mesurée : une application qui arrive ou part s'élargit ou se réduit peu à peu.
+      const width = startEl.offsetWidth + Math.max(0, apps.length * 46 - 2) + modsEl.offsetWidth + 14;
       const height = full ? 48 : 56;
       const key = `${width}x${height}`;
       if (key !== lastSize) api.fitDock(width, height);
@@ -288,7 +299,7 @@
     clearTimeout(tipTimer);
     tipKey = key;
     tipEl = el;
-    tipTimer = setTimeout(sendTip, open ? 0 : 450);
+    tipTimer = setTimeout(sendTip, open ? 0 : key.startsWith("app:") ? 250 : 450);
   }
 
   const pct = (v: number) => `${Math.round(v)} %`;
@@ -326,6 +337,8 @@
         return timer.done ? "Minuteur terminé" : "Minuteur";
       case "wintaskbar":
         return "Barre de Windows\nWi-Fi, volume, icônes de notification";
+      case "battery":
+        return battery ? `Batterie : ${battery.percent} %\n${battery.charging ? "Branchée sur secteur" : "Sur batterie"}` : "";
       case "clock":
         return now.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
     }
@@ -350,6 +363,7 @@
         data-app={a.id}
         data-tip={`app:${a.id}`}
         aria-label={a.name}
+        transition:grow
         onclick={(e) => clickApp(a, e.currentTarget)}
         onauxclick={(e) => onauxclick(e, a)}
       >
@@ -367,6 +381,14 @@
     {#each items as id (id)}
       {#if id === "clock"}
         <button class="mod clock" data-tip="clock" onclick={() => act("control")}><b>{time}</b><span>{date}</span></button>
+      {:else if id === "battery"}
+        {#if battery?.present}
+          <button class="mod" class:low={battery.percent <= 15 && !battery.charging} data-tip="battery" aria-label="Batterie" onclick={() => act("control")}>
+            {#if battery.charging}<Icon name="bolt" size={14} />{/if}
+            <span class="cell"><span style:width={`${battery.percent}%`}></span></span>
+            <b>{battery.percent} %</b>
+          </button>
+        {/if}
       {:else if id === "cpu" || id === "ram"}
         {@const v = id === "cpu" ? (sample?.cpu ?? 0) : memPct}
         <button class="mod gauge {level(v)}" data-tip={id} onclick={(e) => clickItem(id, e.currentTarget)}>
@@ -443,6 +465,7 @@
     border: none;
     background: transparent;
     cursor: default;
+    transition: background 0.12s;
   }
   button:hover {
     background: var(--fill-hover);
@@ -553,6 +576,37 @@
     background: var(--warn);
   }
   .bad .track span {
+    background: var(--bad);
+  }
+  /* Pile : un cadre, son niveau, et le plot à droite */
+  .cell {
+    position: relative;
+    width: 24px;
+    height: 12px;
+    padding: 2px;
+    border: 1px solid var(--text-2);
+    border-radius: 3px;
+  }
+  .cell::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    right: -3px;
+    width: 2px;
+    height: 4px;
+    border-radius: 0 1px 1px 0;
+    background: var(--text-2);
+  }
+  .cell span {
+    display: block;
+    height: 100%;
+    border-radius: 1px;
+    background: var(--text);
+  }
+  .low b {
+    color: var(--bad);
+  }
+  .low .cell span {
     background: var(--bad);
   }
   .timer b {

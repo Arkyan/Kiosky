@@ -43,7 +43,10 @@
   }
 
   onMount(() => {
-    load();
+    // Prêt avant la première ouverture : au lancement, la liste met une ou deux secondes à arriver.
+    let retry: ReturnType<typeof setTimeout>;
+    const first = () => load().finally(() => apps.length || (retry = setTimeout(first, 500)));
+    first();
     const un = listen("palette-open", () => {
       selected = -1;
       confirming = error = "";
@@ -51,7 +54,10 @@
       grid?.scrollTo(0, 0);
       load();
     });
-    return () => void un.then((f) => f());
+    return () => {
+      clearTimeout(retry);
+      un.then((f) => f());
+    };
   });
 
   const close = () => api.hideStartMenu();

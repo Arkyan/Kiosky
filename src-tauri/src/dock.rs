@@ -13,7 +13,8 @@ use crate::tray::tray_menu;
 use crate::{notify, popup, preview, search, settings, startmenu, taskbar, util, widget};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicIsize, Ordering};
-use std::sync::{Mutex, Once};
+use std::sync::{Mutex, Once, OnceLock};
+use std::thread::Thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, WebviewWindow};
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
@@ -45,6 +46,18 @@ struct Bar {
     label: String,
     raw: isize,
     screen: RECT,
+    /// Place voulue, qu'elle y soit déjà ou en chemin
+    place: Option<RECT>,
+}
+
+/// Le fil qui fait vivre les barres
+static LOOP: OnceLock<Thread> = OnceLock::new();
+
+/// Réveille ce fil sans attendre son prochain passage.
+fn wake() {
+    if let Some(t) = LOOP.get() {
+        t.unpark();
+    }
 }
 
 /// Celle de l'écran principal en premier
@@ -93,7 +106,7 @@ fn open(app: &AppHandle, s: &Settings) {
     let bars = {
         let mut bars = BARS.lock().unwrap();
         if bars.is_empty() && dock != 0 {
-            bars.push(Bar { label: "dock".into(), raw: dock, screen: RECT::default() });
+            bars.push(Bar { label: "dock".into(), raw: dock, screen: RECT::default(), place: None });
         }
         bars.clone()
     };
@@ -132,7 +145,7 @@ fn sync(app: &AppHandle, count: usize, full: bool) {
         let Some(h) = window(app, &label).and_then(|w| w.hwnd().ok()) else { return };
         let raw = h.0 as isize;
         widget::square_corners(raw, full);
-        BARS.lock().unwrap().push(Bar { label, raw, screen: RECT::default() });
+        BARS.lock().unwrap().push(Bar { label, raw, screen: RECT::default(), place: None });
         // Ce qui a été envoyé pendant sa création ne lui est pas parvenu.
         emit(app, "dock-config", ());
     }
@@ -155,12 +168,7 @@ fn remove(app: &AppHandle, bar: &Bar) {
 
 /// Place de la barre `label` à l'écran, pour poser une fenêtre au-dessus.
 pub fn rect(label: &str) -> Option<RECT> {
-    let raw = BARS.lock().unwrap().iter().find(|b| b.label == label)?.raw;
-    // Sans taille donnée par l'interface, la barre n'est pas encore à sa place.
-    SIZES.lock().unwrap().get(label)?;
-    let mut r = RECT::default();
-    unsafe { GetWindowRect(HWND(raw as _), &mut r) }.ok()?;
-    Some(r)
+    BARS.lock().unwrap().iter().find(|b| b.label == label)?.place
 }
 
 /// Place de la barre au-dessus de laquelle s'ouvrent les menus.
@@ -225,6 +233,7 @@ pub fn toggle(app: &AppHandle) {
 unsafe extern "system" fn on_event(_: HWINEVENTHOOK, _: u32, _: HWND, object: i32, child: i32, _: u32, _: u32) {
     if object == OBJID_WINDOW.0 && child == 0 {
         DIRTY.store(true, Ordering::Relaxed);
+        wake();
     }
 }
 
@@ -249,6 +258,7 @@ fn watch_events() {
 fn start(app: AppHandle) {
     watch_events();
     std::thread::spawn(move || {
+        let _ = LOOP.set(std::thread::current());
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         }
@@ -257,7 +267,8 @@ fn start(app: AppHandle) {
         let mut index = Index::default();
         let mut start_apps = Vec::new();
         let mut read_at: Option<Instant> = None;
-        let mut covered_since: Vec<Option<Instant>> = Vec::new();
+        let mut motions: Vec<Motion> = Vec::new();
+        let mut moving = false;
         let mut synced: Option<Instant> = None;
         let mut replaced = None;
         let mut move_widget: Option<Instant> = None;
@@ -280,9 +291,16 @@ fn start(app: AppHandle) {
                 taskbar::show();
                 std::thread::sleep(Duration::from_millis(400));
                 read_at = None;
+                motions.clear();
                 continue;
             }
-            std::thread::sleep(Duration::from_millis(60));
+            if moving {
+                widget::next_frame();
+            } else {
+                // Les changements arrivent par rafales : un court repos entre deux passages.
+                std::thread::sleep(Duration::from_millis(15));
+                std::thread::park_timeout(Duration::from_millis(45));
+            }
             let (full, hide, replace, all, tray) = {
                 let state = app.state::<AppState>();
                 let s = state.settings.lock().unwrap();
@@ -295,13 +313,13 @@ fn start(app: AppHandle) {
                 sync(&app, count, full);
                 synced = Some(Instant::now());
             }
-            place(&screens, full, hide, replace, &mut covered_since);
+            moving = place(&screens, full, hide, replace, &mut motions);
             preview::tick();
             notify::tick(&app, replace && tray);
 
             // Un relevé de secours toutes les 2 s, au cas où un changement n'aurait pas été signalé.
             let age = read_at.map(|t| t.elapsed()).unwrap_or(Duration::MAX);
-            if age < Duration::from_millis(120) || (!DIRTY.load(Ordering::Relaxed) && age < Duration::from_secs(2)) {
+            if age < Duration::from_millis(50) || (!DIRTY.load(Ordering::Relaxed) && age < Duration::from_secs(2)) {
                 continue;
             }
             let current = search::start_apps();
@@ -423,7 +441,8 @@ fn covered(place: &RECT) -> bool {
 }
 
 /// Tient les barres à leur place, et les montre ou les cache.
-fn place(screens: &[Screen], full: bool, hide: bool, replace: bool, covered_since: &mut Vec<Option<Instant>>) {
+/// Renvoie true si l'une d'elles est en mouvement.
+fn place(screens: &[Screen], full: bool, hide: bool, replace: bool, motions: &mut Vec<Motion>) -> bool {
     let bars: Vec<Bar> = {
         let mut bars = BARS.lock().unwrap();
         bars.iter_mut().zip(screens).for_each(|(b, s)| b.screen = s.area);
@@ -431,7 +450,7 @@ fn place(screens: &[Screen], full: bool, hide: bool, replace: bool, covered_sinc
     };
     let sizes = SIZES.lock().unwrap().clone();
     if !bars.first().is_some_and(|b| sizes.contains_key(&b.label)) {
-        return; // l'interface n'a pas encore donné sa taille
+        return false; // l'interface n'a pas encore donné sa taille
     }
     let places: Vec<(usize, &Bar, RECT)> = bars
         .iter()
@@ -448,24 +467,43 @@ fn place(screens: &[Screen], full: bool, hide: bool, replace: bool, covered_sinc
         taskbar::show();
         true
     };
-    covered_since.resize(bars.len(), None);
+    motions.resize_with(bars.len(), Motion::default);
+    let animate = widget::animations();
+    let below = |s: &RECT| screens.iter().any(|o| o.area.top >= s.bottom && o.area.left < s.right && o.area.right > s.left);
+    let mut moving = false;
     for (i, bar, want) in places {
+        BARS.lock().unwrap().iter_mut().filter(|b| b.raw == bar.raw).for_each(|b| b.place = Some(want));
         // Remontrée un instant, la barre de Windows prend la place de la nôtre sur l'écran principal seulement.
-        place_one(bar, want, i > 0 || allowed, hide, i == 0 && replace, &mut covered_since[i]);
+        // Un écran en dessous : la barre y passerait en sortant du sien.
+        moving |= place_one(bar, want, i > 0 || allowed, hide, i == 0 && replace, animate && !below(&bar.screen), &mut motions[i]);
     }
+    moving
 }
 
-fn place_one(bar: &Bar, want: RECT, allowed: bool, hide: bool, replaces: bool, covered_since: &mut Option<Instant>) {
+/// Mouvement d'une barre
+#[derive(Default)]
+struct Motion {
+    /// Gauche, haut, largeur, hauteur du moment ; None : pas encore placée
+    now: Option<[f64; 4]>,
+    stepped: Option<Instant>,
+    covered_since: Option<Instant>,
+}
+
+/// Rapproche `now` de `goal`, vite puis lentement. Renvoie true une fois arrivé.
+fn approach(now: &mut [f64; 4], goal: [f64; 4], elapsed: f64) -> bool {
+    let part = 1.0 - (-elapsed / 0.045).exp();
+    let mut there = true;
+    for (n, g) in now.iter_mut().zip(goal) {
+        *n += (g - *n) * part;
+        if (g - *n).abs() < 0.6 { *n = g } else { there = false }
+    }
+    there
+}
+
+fn place_one(bar: &Bar, want: RECT, allowed: bool, hide: bool, replaces: bool, animate: bool, motion: &mut Motion) -> bool {
     let (raw, screen) = (bar.raw, bar.screen);
     let own = HWND(raw as _);
     unsafe {
-        let mut now = RECT::default();
-        let _ = GetWindowRect(own, &mut now);
-        if now != want {
-            let (w, h) = (want.right - want.left, want.bottom - want.top);
-            let _ = SetWindowPos(own, HWND_TOPMOST, want.left, want.top, w, h, SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
-        }
-
         let visible = IsWindowVisible(own).as_bool();
         let mut cursor = POINT::default();
         let _ = GetCursorPos(&mut cursor);
@@ -475,24 +513,44 @@ fn place_one(bar: &Bar, want: RECT, allowed: bool, hide: bool, replaces: bool, c
         let menu = (*ANCHOR.lock().unwrap() == bar.label
             && (!MENU_OPEN.lock().unwrap().0.is_empty() || popup::ALL.iter().any(|p| p.is_open())))
             || preview::is_open(&bar.label);
-        let show = if !allowed || widget::fullscreen_app(raw) {
+        let gone = !allowed || widget::fullscreen_app(raw);
+        let show = if gone {
             false
         } else if !hide || at_edge || over || menu || !covered(&want) {
-            *covered_since = None;
+            motion.covered_since = None;
             true
         } else {
             // Un court délai : passer d'une fenêtre à l'autre ne fait pas clignoter la barre.
-            covered_since.get_or_insert_with(Instant::now).elapsed() < Duration::from_millis(350)
+            motion.covered_since.get_or_insert_with(Instant::now).elapsed() < Duration::from_millis(350)
         };
         if bar.label == "dock" {
             taskbar::set_replaced_by(replaces.then_some((want, screen.left, screen.right)), !show);
         }
-        if show != visible {
-            let _ = ShowWindowAsync(own, if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
-            if show {
-                widget::keep_on_top(raw);
+
+        // Effacée, elle descend sous le bord de l'écran. Devant un plein écran, elle disparaît d'un coup.
+        let away = if show { 0 } else { screen.bottom - want.top };
+        let goal = [want.left, want.top + away, want.right - want.left, want.bottom - want.top].map(f64::from);
+        let from = motion.now.filter(|_| visible).unwrap_or([goal[0], screen.bottom as f64, goal[2], goal[3]]);
+        let elapsed = motion.stepped.map_or(0.016, |t| t.elapsed().as_secs_f64()).min(0.034);
+        motion.stepped = Some(Instant::now());
+        let mut now = from;
+        let there = if animate && !gone { approach(&mut now, goal, elapsed) } else { now = goal; true };
+        motion.now = Some(now);
+        if show || (visible && !there) {
+            let [x, y, w, h] = now.map(|v| v.round() as i32);
+            let mut real = RECT::default();
+            let _ = GetWindowRect(own, &mut real);
+            if real != (RECT { left: x, top: y, right: x + w, bottom: y + h }) {
+                let _ = SetWindowPos(own, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
             }
         }
+        if show && !visible {
+            let _ = ShowWindowAsync(own, SW_SHOWNOACTIVATE);
+            widget::keep_on_top(raw);
+        } else if !show && visible && there {
+            let _ = ShowWindowAsync(own, SW_HIDE);
+        }
+        !there && (show || visible)
     }
 }
 
@@ -507,6 +565,7 @@ pub fn get_dock_apps() -> Vec<App> {
 #[tauri::command]
 pub fn fit_dock(window: WebviewWindow, width: f64, height: f64) {
     SIZES.lock().unwrap().insert(window.label().to_string(), (width, height));
+    wake();
 }
 
 /// Ouvre un menu au-dessus d'un élément de la barre, ou le ferme s'il est déjà ouvert pour lui.
@@ -667,6 +726,15 @@ pub async fn import_dock_pins(app: AppHandle) -> Result<usize, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn motion() {
+        let goal = [100.0, 50.0, 600.0, 70.0];
+        let mut now = [100.0, 130.0, 500.0, 70.0];
+        let steps = (0..60).position(|_| approach(&mut now, goal, 0.016)).unwrap();
+        assert_eq!(now, goal);
+        assert!((8..20).contains(&steps), "{steps} images");
+    }
 
     #[test]
     fn placement() {

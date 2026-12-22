@@ -29,10 +29,13 @@ struct Preview {
     center: f64,
     /// Miniature de chaque fenêtre (fenêtre, miniature)
     thumbs: Vec<(i64, isize)>,
+    /// Celles de l'aperçu en préparation : les précédentes restent peintes jusqu'à ce qu'il soit prêt
+    next: Vec<(i64, isize)>,
+    shown: bool,
     left_at: Option<Instant>,
 }
 
-static PREVIEW: Mutex<Preview> = Mutex::new(Preview { app: String::new(), bar: String::new(), center: 0.0, thumbs: Vec::new(), left_at: None });
+static PREVIEW: Mutex<Preview> = Mutex::new(Preview { app: String::new(), bar: String::new(), center: 0.0, thumbs: Vec::new(), next: Vec::new(), shown: false, left_at: None });
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 
 #[derive(Serialize, Clone)]
@@ -78,8 +81,8 @@ pub fn destroy(app: &AppHandle) {
     }
 }
 
-fn clear(p: &mut Preview) {
-    for (_, t) in p.thumbs.drain(..) {
+fn clear(thumbs: &mut Vec<(i64, isize)>) {
+    for (_, t) in thumbs.drain(..) {
         let _ = unsafe { DwmUnregisterThumbnail(t) };
     }
 }
@@ -91,7 +94,9 @@ pub fn hide() {
     }
     p.app.clear();
     p.left_at = None;
-    clear(&mut p);
+    p.shown = false;
+    clear(&mut p.thumbs);
+    clear(&mut p.next);
     let _ = unsafe { ShowWindowAsync(HWND(raw() as _), SW_HIDE) };
 }
 
@@ -121,7 +126,7 @@ pub fn tick() {
 pub fn show_preview(app: AppHandle, window: WebviewWindow, id: String, center: f64) {
     let Some(a) = dock::app(&id).filter(|a| !a.windows.is_empty() && raw() != 0) else { return hide() };
     let mut p = PREVIEW.lock().unwrap();
-    clear(&mut p);
+    clear(&mut p.next);
     p.app = id;
     p.bar = window.label().to_string();
     p.center = center;
@@ -137,7 +142,7 @@ pub fn show_preview(app: AppHandle, window: WebviewWindow, id: String, center: f
                     if let Ok(size) = unsafe { DwmQueryThumbnailSourceSize(t) } {
                         (card.width, card.height) = (size.cx, size.cy);
                     }
-                    p.thumbs.push((w.hwnd, t));
+                    p.next.push((w.hwnd, t));
                 }
             }
             card
@@ -149,7 +154,7 @@ pub fn show_preview(app: AppHandle, window: WebviewWindow, id: String, center: f
 /// L'interface a disposé ses cadres : on y peint les miniatures, et on montre l'aperçu.
 #[tauri::command]
 pub fn place_preview(app: AppHandle, id: String, width: f64, height: f64, slots: Vec<Slot>) {
-    let p = PREVIEW.lock().unwrap();
+    let mut p = PREVIEW.lock().unwrap();
     let Some(bar) = dock::rect(&p.bar).filter(|_| p.app == id && !id.is_empty()) else { return }; // refermé ou remplacé entre-temps
     let own = HWND(raw() as _);
     let scale = app.get_webview_window(&p.bar).and_then(|w| w.scale_factor().ok()).unwrap_or(1.0);
@@ -158,7 +163,13 @@ pub fn place_preview(app: AppHandle, id: String, width: f64, height: f64, slots:
         let (w, h) = (px(width), px(height));
         let screen = widget::screen_of(bar);
         let x = left(bar.left + px(p.center), w, &screen, px(GAP));
-        widget::move_to(raw(), x, bar.top - px(GAP) - h, w, h);
+        let y = bar.top - px(GAP) - h;
+        widget::move_to(raw(), x, y, w, h);
+        clear(&mut p.thumbs);
+        p.thumbs = std::mem::take(&mut p.next);
+        if !std::mem::replace(&mut p.shown, true) && widget::animations() {
+            widget::slide_up(raw(), x, y, px(12.0));
+        }
         for s in &slots {
             let Some((_, t)) = p.thumbs.iter().find(|(h, _)| *h == s.hwnd) else { continue };
             let props = DWM_THUMBNAIL_PROPERTIES {

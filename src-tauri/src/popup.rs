@@ -67,12 +67,13 @@ impl Popup {
         }
     }
 
-    fn place(&self, app: &AppHandle) {
-        let Some(w) = app.get_webview_window(self.label) else { return };
+    /// Renvoie sa place (gauche, haut) et la distance à parcourir pour y monter.
+    fn place(&self, app: &AppHandle) -> Option<(i32, i32, i32)> {
+        let w = app.get_webview_window(self.label)?;
         let bar = dock::anchor();
         let middle = bar.map(|b| ((b.left + b.right) as f64 / 2.0, (b.top + b.bottom) as f64 / 2.0));
         let on_bar = middle.and_then(|(x, y)| w.monitor_from_point(x, y).ok().flatten());
-        let Some(m) = on_bar.or_else(|| w.primary_monitor().ok().flatten()) else { return };
+        let m = on_bar.or_else(|| w.primary_monitor().ok().flatten())?;
         let a = m.work_area();
         let (left, top) = (a.position.x, a.position.y);
         let area = RECT { left, top, right: left + a.size.width as i32, bottom: top + a.size.height as i32 };
@@ -81,6 +82,7 @@ impl Popup {
         // Directement par Windows : tant que la fenêtre n'a jamais été montrée, Tauri compte une barre de
         // titre qu'elle n'a pas, et le menu débordait sur la barre.
         widget::move_to(self.raw(), x, y, width, height);
+        Some((x, y, (24.0 * m.scale_factor()) as i32))
     }
 
     /// L'interface connaît la hauteur de son contenu.
@@ -93,9 +95,13 @@ impl Popup {
         self.prepare(app);
         dock::anchor_at_cursor();
         let Some(w) = app.get_webview_window(self.label) else { return };
-        self.place(app);
+        let place = self.place(app).filter(|_| widget::animations());
         self.open.store(true, Ordering::SeqCst);
         let _ = app.emit_to(self.label, "palette-open", ());
+        // Première image déjà en bas de sa course, pour ne pas la voir sauter.
+        if let Some((x, y, distance)) = place {
+            widget::slide_up(self.raw(), x, y, distance);
+        }
         let _ = w.show();
         // Windows peut refuser le premier plan un instant (menu Démarrer qui se ferme). Sans le focus, la
         // fenêtre ne saurait pas quand se fermer : on insiste un peu, sinon on renonce.

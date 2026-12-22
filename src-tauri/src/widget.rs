@@ -3,9 +3,9 @@
 
 use crate::taskbar;
 use serde::Serialize;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
@@ -14,7 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, FindWindowExW, GetClassNameW, GetForegroundWindow, GetMessageW, GetWindow,
     GetWindowLongPtrW, GetWindowRect, IsWindowVisible, IsZoomed, SetWindowLongPtrW, SetWindowPos, ShowWindowAsync,
     EVENT_OBJECT_REORDER, EVENT_SYSTEM_FOREGROUND, GWLP_HWNDPARENT, GWL_EXSTYLE, GW_HWNDPREV, GW_OWNER, HWND_TOPMOST,
-    MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WINEVENT_OUTOFCONTEXT,
+    MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, WINEVENT_OUTOFCONTEXT,
     WINEVENT_SKIPOWNPROCESS, WS_EX_TOPMOST, GWL_STYLE, WS_CAPTION,
 };
 
@@ -150,9 +150,57 @@ pub fn light_theme() -> bool {
         .unwrap_or(false)
 }
 
+/// Les effets d'animation sont-ils activés dans Windows ?
+pub fn animations() -> bool {
+    use windows::Win32::Foundation::BOOL;
+    use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION};
+    let mut on = BOOL::from(true);
+    unsafe {
+        let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut BOOL as *mut _), Default::default());
+    }
+    on.as_bool()
+}
+
+/// Attend la prochaine image de l'écran.
+pub fn next_frame() {
+    let start = Instant::now();
+    let _ = unsafe { windows::Win32::Graphics::Dwm::DwmFlush() };
+    // Écran éteint : Windows répond aussitôt.
+    if start.elapsed() < Duration::from_millis(2) {
+        std::thread::sleep(Duration::from_millis(8));
+    }
+}
+
+/// Dernier déplacement demandé : un nouveau arrête celui en cours.
+static SLIDE: AtomicU64 = AtomicU64::new(0);
+
+/// Fait monter une fenêtre jusqu'à (`x`, `y`), sans bloquer.
+pub fn slide_up(raw: isize, x: i32, y: i32, distance: i32) {
+    const LENGTH: f64 = 0.14;
+    let id = SLIDE.fetch_add(1, Ordering::SeqCst) + 1;
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        loop {
+            let left = 1.0 - (start.elapsed().as_secs_f64() / LENGTH).min(1.0);
+            if SLIDE.load(Ordering::SeqCst) != id {
+                return;
+            }
+            unsafe {
+                let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+                let _ = SetWindowPos(HWND(raw as _), None, x, y + (distance as f64 * left.powi(3)).round() as i32, 0, 0, flags);
+            }
+            if left == 0.0 {
+                return;
+            }
+            next_frame();
+        }
+    });
+}
+
 /// Place une fenêtre, en pixels physiques. En arrivant sur un écran d'une autre échelle, Windows en
 /// change la taille : on la redonne.
 pub fn move_to(raw: isize, x: i32, y: i32, width: i32, height: i32) {
+    SLIDE.fetch_add(1, Ordering::SeqCst);
     let own = HWND(raw as _);
     for _ in 0..2 {
         unsafe {

@@ -12,6 +12,8 @@
   let windows = $state<PreviewWindow[]>([]);
   let icon = $state("");
   let box: HTMLDivElement;
+  let last = 0;
+  const icons: Record<string, string> = {};
 
   /** Beaucoup de fenêtres : des cadres plus petits, pour tenir à l'écran. */
   const zoom = $derived(Math.min(1, 6 / Math.max(1, windows.length)));
@@ -24,8 +26,13 @@
 
   onMount(() => {
     const un = listen<{ id: string; windows: PreviewWindow[] }>("preview", async (e) => {
+      const request = ++last;
+      // L'icône d'abord : tout change d'un coup, sans montrer celle de l'application précédente.
+      const next = e.payload.id;
+      icons[next] ??= (await api.getIcons([next]).catch(() => ({}) as Record<string, string>))[next] ?? "";
+      if (request !== last) return; // une autre a été survolée entre-temps
       ({ id, windows } = e.payload);
-      icon = (await api.getIcons([id]).catch(() => ({}) as Record<string, string>))[id] ?? "";
+      icon = icons[next];
       await tick();
       const slots = [...box.querySelectorAll<HTMLElement>("[data-hwnd]")].map((el) => {
         const r = el.getBoundingClientRect();
