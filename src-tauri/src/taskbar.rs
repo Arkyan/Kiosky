@@ -131,6 +131,12 @@ fn read_original(file: &Path) -> Option<u32> {
     std::fs::read_to_string(file).ok().map(|t| t.trim().parse().unwrap_or(0))
 }
 
+/// Réglage à rendre plus tard. Le fichier ne compte que si la barre est encore en masquage automatique :
+/// sinon il date d'un ancien Kiosky, et c'est le réglage actuel de Windows qui est le bon.
+fn original_state(noted: Option<u32>, now: u32) -> u32 {
+    noted.filter(|_| now & ABS_AUTOHIDE != 0).unwrap_or(now)
+}
+
 /// Se sert-on de la barre de Windows ou d'un de ses panneaux (icônes cachées, Wi-Fi, calendrier) ?
 fn in_use(tray: HWND) -> bool {
     unsafe {
@@ -187,7 +193,7 @@ pub fn hold(strips: &[(isize, RECT)], all: bool) -> bool {
         return true;
     };
     if s.original.is_none() {
-        let original = read_original(file).unwrap_or_else(state);
+        let original = original_state(read_original(file), state());
         // Sans ce fichier, le processus de secours ne saurait rien rétablir : on ne masque pas.
         if let Err(e) = std::fs::write(file, original.to_string()) {
             eprintln!("Barre de Windows laissée en place : {e}");
@@ -387,7 +393,14 @@ mod tests {
     }
 
     #[test]
-    fn original_state() {
+    fn stale_file_ignored() {
+        assert_eq!(super::original_state(Some(1), 0), 0);
+        assert_eq!(super::original_state(Some(0), 1), 0);
+        assert_eq!(super::original_state(None, 1), 1);
+    }
+
+    #[test]
+    fn original_file() {
         let file = std::env::temp_dir().join(format!("kiosky-taskbar-{}", std::process::id()));
         assert_eq!(read_original(&file), None);
         std::fs::write(&file, "1").unwrap();

@@ -78,7 +78,7 @@
     api.getDockApps().then(setApps);
     if (main) api.getDockTray().then((t) => (tray = t));
     api.getTimer().then((t) => (timer = t));
-    const timers = [setInterval(() => (now = new Date()), 1000), setInterval(refresh, 5000), setInterval(refreshDocker, 15000)];
+    const timers = [setInterval(() => (now = new Date()), 1000), setInterval(refresh, 5000), setInterval(refreshDocker, 30000)];
     const uns = [
       listen<DockApp[]>("dock-apps", (e) => setApps(e.payload)),
       listen<Timer>("timer", (e) => (timer = e.payload)),

@@ -104,7 +104,12 @@ fn main() {
             }
 
             let handle = app.handle().clone();
-            monitor::start(move |sample, top| {
+            let watcher = handle.clone();
+            let detailed = move || {
+                let widget = watcher.state::<AppState>().settings.lock().unwrap().widget_enabled;
+                widget || watcher.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false))
+            };
+            monitor::start(detailed, move |sample, top| {
                 let (tooltip, gauge) = {
                     let s = handle.state::<AppState>();
                     let s = s.settings.lock().unwrap();
@@ -122,8 +127,8 @@ fn main() {
                 let _ = handle.emit_to("main", "monitor-top", top);
                 let _ = handle.emit_to("widget", "monitor-sample", sample);
                 let _ = handle.emit_to("widget", "monitor-top", top);
-                dock::emit(&handle, "monitor-sample", sample);
-                dock::emit(&handle, "monitor-top", top);
+                dock::emit_visible(&handle, "monitor-sample", sample);
+                dock::emit_visible(&handle, "monitor-top", top);
                 bar::widget_tick(&handle);
             });
 

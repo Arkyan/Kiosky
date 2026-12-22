@@ -38,6 +38,8 @@ const GAP: f64 = 8.0;
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Quelque chose a changé dans les fenêtres : liste à relire
 static DIRTY: AtomicBool = AtomicBool::new(true);
+/// Un titre a changé. Moins pressé : certains terminaux animent le leur dix fois par seconde.
+static RENAMED: AtomicBool = AtomicBool::new(false);
 /// Dernière fenêtre utilisée, hors barre et menu : un clic sur la barre ne doit pas la faire oublier.
 static LAST_ACTIVE: AtomicI64 = AtomicI64::new(0);
 /// Une barre et l'écran où elle se trouve
@@ -126,6 +128,14 @@ pub fn emit<T: serde::Serialize + Clone>(app: &AppHandle, event: &str, payload: 
     let labels: Vec<String> = BARS.lock().unwrap().iter().map(|b| b.label.clone()).collect();
     for label in labels {
         let _ = app.emit_to(label.as_str(), event, payload.clone());
+    }
+}
+
+/// La même chose, mais seulement aux barres affichées : inutile de redessiner celles qui sont effacées.
+pub fn emit_visible<T: serde::Serialize + Clone>(app: &AppHandle, event: &str, payload: T) {
+    let bars = BARS.lock().unwrap().clone();
+    for bar in bars.iter().filter(|b| unsafe { IsWindowVisible(HWND(b.raw as _)) }.as_bool()) {
+        let _ = app.emit_to(bar.label.as_str(), event, payload.clone());
     }
 }
 
@@ -230,8 +240,13 @@ pub fn toggle(app: &AppHandle) {
 
 // ───────────────────────────── Suivi ─────────────────────────────
 
-unsafe extern "system" fn on_event(_: HWINEVENTHOOK, _: u32, _: HWND, object: i32, child: i32, _: u32, _: u32) {
-    if object == OBJID_WINDOW.0 && child == 0 {
+unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, _: HWND, object: i32, child: i32, _: u32, _: u32) {
+    if object != OBJID_WINDOW.0 || child != 0 {
+        return;
+    }
+    if event == EVENT_OBJECT_NAMECHANGE {
+        RENAMED.store(true, Ordering::Relaxed);
+    } else {
         DIRTY.store(true, Ordering::Relaxed);
         wake();
     }
@@ -269,6 +284,8 @@ fn start(app: AppHandle) {
         let mut read_at: Option<Instant> = None;
         let mut motions: Vec<Motion> = Vec::new();
         let mut moving = false;
+        let mut screens: Vec<Screen> = Vec::new();
+        let mut screens_at: Option<Instant> = None;
         let mut synced: Option<Instant> = None;
         let mut replaced = None;
         let mut move_widget: Option<Instant> = None;
@@ -306,7 +323,10 @@ fn start(app: AppHandle) {
                 let s = state.settings.lock().unwrap();
                 (s.dock_full, s.dock_hide, s.dock_replace, s.dock_all_screens, s.dock_tray)
             };
-            let screens = screens();
+            if screens_at.is_none_or(|t| t.elapsed() > Duration::from_millis(500)) {
+                screens = list_screens();
+                screens_at = Some(Instant::now());
+            }
             let count = if all { screens.len() } else { screens.len().min(1) };
             // Écran branché ou débranché. En cas d'échec, on ne réessaie pas à chaque passage.
             if count > 0 && BARS.lock().unwrap().len() != count && synced.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
@@ -319,7 +339,14 @@ fn start(app: AppHandle) {
 
             // Un relevé de secours toutes les 2 s, au cas où un changement n'aurait pas été signalé.
             let age = read_at.map(|t| t.elapsed()).unwrap_or(Duration::MAX);
-            if age < Duration::from_millis(50) || (!DIRTY.load(Ordering::Relaxed) && age < Duration::from_secs(2)) {
+            let due = if DIRTY.load(Ordering::Relaxed) {
+                Duration::from_millis(50)
+            } else if RENAMED.load(Ordering::Relaxed) {
+                Duration::from_secs(1)
+            } else {
+                Duration::from_secs(2)
+            };
+            if age < due {
                 continue;
             }
             let current = search::start_apps();
@@ -328,6 +355,7 @@ fn start(app: AppHandle) {
                 continue;
             }
             DIRTY.store(false, Ordering::Relaxed);
+            RENAMED.store(false, Ordering::Relaxed);
             read_at = Some(Instant::now());
             if current != start_apps {
                 index = Index::load(&current);
@@ -378,7 +406,7 @@ struct Screen {
 }
 
 /// Écrans branchés, le principal en premier, puis de gauche à droite.
-fn screens() -> Vec<Screen> {
+fn list_screens() -> Vec<Screen> {
     unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, list: LPARAM) -> BOOL {
         let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
         if GetMonitorInfoW(m, &mut info).as_bool() {
