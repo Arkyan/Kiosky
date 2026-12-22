@@ -8,6 +8,7 @@
   import Dock from "./Dock.svelte";
   import DockMenu from "./DockMenu.svelte";
   import StartMenu from "./StartMenu.svelte";
+  import Control from "./Control.svelte";
 
   // Une seule application Svelte pour toutes les fenêtres : on regarde laquelle nous héberge.
   const label = getCurrentWindow().label;
@@ -17,6 +18,7 @@
   const isDock = location.hash === "#dock" || label === "dock";
   const isDockMenu = location.hash === "#dockmenu" || label === "dockmenu";
   const isStart = location.hash === "#start" || label === "start";
+  const isControl = location.hash === "#control" || label === "control";
   const isTip = location.hash === "#tip" || label === "tip";
 </script>
 
@@ -28,6 +30,8 @@
   <DockMenu />
 {:else if isStart}
   <StartMenu />
+{:else if isControl}
+  <Control />
 {:else if isWidget}
   <Widget />
 {:else if isPicker}

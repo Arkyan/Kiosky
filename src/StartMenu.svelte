@@ -144,7 +144,7 @@
     <button class="btn ghost" onclick={() => run("page:settings")}><Icon name="settings" size={15} /> Réglages</button>
     <span class="grow"></span>
     <button class="btn ghost" onclick={() => power("system:lock", false)}><Icon name="lock" size={15} /> Verrouiller</button>
-    <button class="btn ghost" onclick={() => power("system:sleep", false)}><Icon name="pause" size={15} /> Veille</button>
+    <button class="btn ghost" onclick={() => power("system:sleep", false)}><Icon name="moon" size={15} /> Veille</button>
     <button class="btn ghost" class:bad={confirming === "system:restart"} onclick={() => power("system:restart", true)}>
       <Icon name="refresh" size={15} /> {confirming === "system:restart" ? "Confirmer ?" : "Redémarrer"}
     </button>

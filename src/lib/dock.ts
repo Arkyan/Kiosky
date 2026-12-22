@@ -6,5 +6,5 @@ export const DOCK_ITEMS: { id: string; label: string; icon: string; hint: string
   { id: "ssh", label: "SSH", icon: "key", hint: "serveurs, projets distants et tunnels ouverts", module: "ssh" },
   { id: "cpu", label: "Processeur", icon: "activity", hint: "", module: "monitor" },
   { id: "ram", label: "Mémoire", icon: "activity", hint: "", module: "monitor" },
-  { id: "clock", label: "Heure et date", icon: "clock", hint: "" },
+  { id: "clock", label: "Heure et date", icon: "clock", hint: "clic : centre de contrôle" },
 ];

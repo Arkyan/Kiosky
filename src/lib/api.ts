@@ -49,6 +49,9 @@ export type Settings = {
   ssh_projects: SshProject[];
 };
 export type DockWindow = { hwnd: number; title: string; active: boolean; minimized: boolean };
+export type Control = { wifi: boolean | null; wifi_name: string; bluetooth: boolean | null; brightness: number | null };
+/** Minuteur : `ends` en ms Unix (0 : aucun), `total` en secondes */
+export type Timer = { ends: number; total: number; done: boolean };
 export type StartApp = { name: string; action: string };
 export type DockApp = { id: string; name: string; pinned: boolean; windows: DockWindow[] };
 /** Ligne d'un menu de la barre des tâches : une action, un séparateur (`sep`) ou un simple texte. */
@@ -350,6 +353,13 @@ export const api = {
   dockAction: (action: string) => invoke<void>("dock_action", { action }),
   getStartApps: () => invoke<StartApp[]>("get_start_apps"),
   hideStartMenu: () => invoke<void>("hide_start_menu"),
+  getControl: () => invoke<Control>("get_control"),
+  setRadio: (kind: "wifi" | "bluetooth", on: boolean) => invoke<void>("set_radio", { kind, on }),
+  setBrightness: (level: number) => invoke<void>("set_brightness", { level }),
+  getTimer: () => invoke<Timer>("get_timer"),
+  setTimer: (seconds: number) => invoke<void>("set_timer", { seconds }),
+  fitControl: (height: number) => invoke<void>("fit_control", { height }),
+  hideControl: () => invoke<void>("hide_control"),
   importDockPins: () => invoke<number>("import_dock_pins"),
   mediaControl: (action: "toggle" | "next" | "prev") => invoke<void>("media_control", { action }),
   getVolume: () => invoke<{ volume: number; muted: boolean }>("get_volume"),

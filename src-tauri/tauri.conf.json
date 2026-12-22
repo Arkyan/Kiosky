@@ -144,6 +144,23 @@
         "focus": false,
         "create": false,
         "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --renderer-process-limit=1 --disable-gpu"
+      },
+      {
+        "label": "control",
+        "title": "Centre de contrôle",
+        "url": "index.html#control",
+        "width": 380,
+        "height": 640,
+        "visible": false,
+        "decorations": false,
+        "transparent": false,
+        "shadow": false,
+        "resizable": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "focus": false,
+        "create": false,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --renderer-process-limit=1 --disable-gpu"
       }
     ],
     "security": {

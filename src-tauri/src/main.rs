@@ -11,6 +11,7 @@ mod cleaner;
 mod colorpicker;
 mod commands;
 mod containers;
+mod control;
 mod converter;
 mod devtools;
 mod dock;
@@ -23,6 +24,7 @@ mod media;
 mod migration;
 mod monitor;
 mod network;
+mod popup;
 mod ports;
 mod projects;
 mod search;
@@ -168,15 +170,9 @@ fn main() {
                     }
                 });
             }
-            // Menu des applis : comme la palette.
-            WindowEvent::Focused(false) if window.label() == "start" => {
-                let w = window.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_millis(60));
-                    if startmenu::is_open() && widget::foreground() != startmenu::raw() {
-                        startmenu::hide(w.app_handle());
-                    }
-                });
+            // Menu des applis et centre de contrôle : comme la palette.
+            WindowEvent::Focused(false) if matches!(window.label(), "start" | "control") => {
+                popup::on_blur(window.app_handle(), window.label());
             }
             WindowEvent::Moved(pos) if window.label() == "widget" => bar::on_moved(window.app_handle(), pos.x, pos.y),
             _ => {}
@@ -278,6 +274,13 @@ fn main() {
             dock::import_dock_pins,
             startmenu::get_start_apps,
             startmenu::hide_start_menu,
+            control::get_control,
+            control::set_radio,
+            control::set_brightness,
+            control::get_timer,
+            control::set_timer,
+            control::fit_control,
+            control::hide_control,
             commands::audio::media_control,
             commands::audio::get_volume,
             commands::settings::get_autostart,

@@ -2,7 +2,7 @@
   import { onMount, tick } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import Icon from "./lib/Icon.svelte";
-  import { api, fmtBytes, type DockApp, type DockerState, type DockMenuItem, type Sample, type Settings, type TopProcs } from "./lib/api";
+  import { api, fmtBytes, type DockApp, type DockerState, type DockMenuItem, type Sample, type Settings, type Timer, type TopProcs } from "./lib/api";
   import { DOCK_ITEMS } from "./lib/dock";
 
   // Barre des tâches de Kiosky. Rust suit les fenêtres et place la barre (dock.rs) ; ici, l'affichage
@@ -17,6 +17,8 @@
   let ports = $state<{ port: number; process: string }[]>([]);
   let tunnels = $state<string[]>([]);
   let docker = $state<DockerState | null>(null);
+
+  let timer = $state<Timer>({ ends: 0, total: 0, done: false });
 
   let startEl: HTMLDivElement;
   let appsEl: HTMLDivElement;
@@ -63,9 +65,11 @@
   onMount(() => {
     load();
     api.getDockApps().then(setApps);
+    api.getTimer().then((t) => (timer = t));
     const timers = [setInterval(() => (now = new Date()), 1000), setInterval(refresh, 5000), setInterval(refreshDocker, 15000)];
     const uns = [
       listen<DockApp[]>("dock-apps", (e) => setApps(e.payload)),
+      listen<Timer>("timer", (e) => (timer = e.payload)),
       listen("dock-config", load),
       listen("settings-changed", load),
       listen<Sample>("monitor-sample", (e) => (sample = e.payload)),
@@ -81,7 +85,7 @@
 
   let lastSize = "";
   $effect(() => {
-    void [apps, items, ports, tunnels, docker, sample, full, replace];
+    void [apps, items, ports, tunnels, docker, sample, full, replace, timer.ends, timer.done];
     tick().then(() => {
       if (!settings) return;
       const width = startEl.offsetWidth + appsEl.scrollWidth + modsEl.offsetWidth + 14;
@@ -132,6 +136,7 @@
     menu("bar", el, "Barre des tâches", [
       { label: "Réglages de la barre", icon: "settings", action: "page:dock" },
       { label: "Ouvrir Kiosky", icon: "calc", action: "main" },
+      { label: "Centre de contrôle", icon: "volume", action: "control" },
       ...(replace ? [{ label: "Montrer la barre de Windows", icon: "up_small", action: "wintaskbar" }] : []),
       { sep: true },
       { label: "Masquer la barre", icon: "x", action: "hide" },
@@ -142,7 +147,7 @@
 
   async function clickItem(id: string, el: Element) {
     if (id === "cpu" || id === "ram") return act("page:monitor");
-    if (id === "clock") return;
+    if (id === "clock") return act("control");
     const list: DockMenuItem[] = [];
     if (id === "projects") {
       const [projects, s] = await Promise.all([api.getProjects().catch(() => []), api.getSettings()]);
@@ -249,6 +254,11 @@
   const memPct = $derived(sample?.mem_total ? (sample.mem_used / sample.mem_total) * 100 : 0);
   const level = (v: number) => (v >= 90 ? "bad" : v >= 70 ? "warn" : "");
   const time = $derived(now.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }));
+  const left = $derived.by(() => {
+    const s = Math.max(0, Math.ceil((timer.ends - now.getTime()) / 1000));
+    const p = (n: number) => String(n).padStart(2, "0");
+    return s >= 3600 ? `${Math.floor(s / 3600)} h ${p(Math.floor(s / 60) % 60)}` : `${p(Math.floor(s / 60))}:${p(s % 60)}`;
+  });
   const date = $derived(now.toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" }));
 
   function tipText(key: string): string {
@@ -269,6 +279,8 @@
         return `Processeur : ${sample ? pct(sample.cpu) : "…"}` + (top?.cpu.length ? "\n\n" + top.cpu.slice(0, 3).map((g) => `${strip(g.name)}\t${pct(g.cpu)}`).join("\n") : "");
       case "ram":
         return `Mémoire : ${sample ? `${fmtBytes(sample.mem_used)} sur ${fmtBytes(sample.mem_total)}` : "…"}` + (top?.mem.length ? "\n\n" + top.mem.slice(0, 3).map((g) => `${strip(g.name)}\t${fmtBytes(g.mem)}`).join("\n") : "");
+      case "timer":
+        return timer.done ? "Minuteur terminé" : "Minuteur";
       case "wintaskbar":
         return "Barre de Windows\nIcônes de notification, Wi-Fi, volume";
       case "clock":
@@ -305,10 +317,13 @@
   </div>
 
   <div class="mods" bind:this={modsEl}>
-    {#if items.length}<span class="split"></span>{/if}
+    {#if items.length || timer.ends}<span class="split"></span>{/if}
+    {#if timer.ends}
+      <button class="mod timer" class:done={timer.done} data-tip="timer" onclick={() => act("control")}><Icon name="clock" size={18} /><b>{timer.done ? "Terminé" : left}</b></button>
+    {/if}
     {#each items as id (id)}
       {#if id === "clock"}
-        <span class="mod clock" data-tip="clock"><b>{time}</b><span>{date}</span></span>
+        <button class="mod clock" data-tip="clock" onclick={() => act("control")}><b>{time}</b><span>{date}</span></button>
       {:else if id === "cpu" || id === "ram"}
         {@const v = id === "cpu" ? (sample?.cpu ?? 0) : memPct}
         <button class="mod gauge {level(v)}" data-tip={id} onclick={(e) => clickItem(id, e.currentTarget)}>
@@ -472,6 +487,14 @@
   }
   .bad .track span {
     background: var(--bad);
+  }
+  .timer b {
+    min-width: 40px;
+    font-variant-numeric: tabular-nums;
+  }
+  .timer.done,
+  .timer.done b {
+    color: var(--bad);
   }
   .clock {
     flex-direction: column;

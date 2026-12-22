@@ -46,7 +46,7 @@ pub fn window(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
             let _ = w.set_ignore_cursor_events(true);
         }
         // Barres et menu : apparition et disparition sans animation.
-        "widget" | "dock" | "dockmenu" | "start" => {
+        "widget" | "dock" | "dockmenu" | "start" | "control" => {
             if let Some(raw) = raw {
                 widget::disable_animations(raw);
             }

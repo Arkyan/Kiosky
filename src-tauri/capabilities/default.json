@@ -10,7 +10,8 @@
     "tip",
     "dock",
     "dockmenu",
-    "start"
+    "start",
+    "control"
   ],
   "permissions": [
     "core:default",

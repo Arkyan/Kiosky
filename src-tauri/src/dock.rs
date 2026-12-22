@@ -10,7 +10,7 @@ use crate::commands::palette::run_action;
 use crate::settings::{AppState, DockPin, Settings};
 use crate::taskwindows::{self, App, Index, Tracker};
 use crate::tray::tray_menu;
-use crate::{search, settings, startmenu, taskbar, util, widget};
+use crate::{popup, search, settings, startmenu, taskbar, util, widget};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicIsize, Ordering};
 use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
@@ -85,18 +85,18 @@ fn open(app: &AppHandle, s: &Settings) {
     static START: Once = Once::new();
     START.call_once(|| start(app.clone()));
     let _ = app.emit_to("dock", "dock-config", ());
-    startmenu::prepare(app);
+    popup::ALL.iter().for_each(|p| p.prepare(app));
 }
 
-/// Milieu et haut de la barre à l'écran, pour poser le menu des applis au-dessus.
-pub fn anchor() -> Option<(i32, i32)> {
+/// Place de la barre à l'écran, pour poser une fenêtre au-dessus.
+pub fn rect() -> Option<RECT> {
     let raw = DOCK.load(Ordering::SeqCst);
     let mut r = RECT::default();
     // Sans taille donnée par l'interface, la barre n'est pas encore à sa place.
     if raw == 0 || SIZE.lock().unwrap().1 == 0.0 || unsafe { GetWindowRect(HWND(raw as _), &mut r) }.is_err() {
         return None;
     }
-    Some(((r.left + r.right) / 2, r.top))
+    Some(r)
 }
 
 fn close(app: &AppHandle) {
@@ -110,7 +110,7 @@ fn close(app: &AppHandle) {
     }
     taskbar::show(); // avant de détruire la fenêtre qui réserve l'espace
     release_tip(app, "dock");
-    startmenu::destroy(app);
+    popup::ALL.iter().for_each(|p| p.destroy(app));
     for label in ["dockmenu", "dock"] {
         if let Some(w) = app.get_webview_window(label) {
             let _ = w.destroy();
@@ -247,7 +247,7 @@ fn start(app: AppHandle) {
 }
 
 fn is_ours(h: isize) -> bool {
-    h == DOCK.load(Ordering::SeqCst) || h == MENU.load(Ordering::SeqCst) || h == startmenu::raw()
+    h == DOCK.load(Ordering::SeqCst) || h == MENU.load(Ordering::SeqCst) || popup::ALL.iter().any(|p| h == p.raw())
 }
 
 /// Bureau et barre des tâches de Windows.
@@ -328,7 +328,7 @@ fn place(full: bool, hide: bool, replace: bool, covered_since: &mut Option<Insta
         let at_edge = cursor.y >= screen.bottom - 2 && (screen.left..screen.right).contains(&cursor.x);
         // Barre affichée : elle reste tant que la souris est dessus, ou entre elle et le bord.
         let over = visible && cursor.y >= want.top && cursor.y < screen.bottom && (want.left..want.right).contains(&cursor.x);
-        let menu = !MENU_OPEN.lock().unwrap().0.is_empty() || startmenu::is_open();
+        let menu = !MENU_OPEN.lock().unwrap().0.is_empty() || popup::ALL.iter().any(|p| p.is_open());
         let show = if !allowed || widget::fullscreen_app(raw) {
             false
         } else if !hide || at_edge || over || menu || !covered(&want) {
@@ -456,7 +456,11 @@ pub async fn dock_action(app: AppHandle, state: State<'_, AppState>, action: Str
         "unpin" => update_settings(&app, |s| s.dock_pins.retain(|p| p.id != arg)),
         "hide" => update_settings(&app, |s| s.dock_enabled = false),
         "start" => {
-            std::thread::spawn(move || startmenu::toggle(&app));
+            std::thread::spawn(move || popup::START.toggle(&app));
+            Ok(())
+        }
+        "control" => {
+            std::thread::spawn(move || popup::CONTROL.toggle(&app));
             Ok(())
         }
         "palette" => {
