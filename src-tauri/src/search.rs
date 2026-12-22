@@ -91,6 +91,11 @@ pub fn refresh_apps() {
     });
 }
 
+/// Applications du menu Démarrer déjà chargées : (nom, identifiant).
+pub fn start_apps() -> Vec<(String, String)> {
+    apps_cache().lock().unwrap().apps.iter().map(|a| (a.name.clone(), a.id.clone())).collect()
+}
+
 // ───────────────────────────── Éléments fixes ─────────────────────────────
 
 /// (nom, URI, mots-clés) : pages des Paramètres Windows.
@@ -157,6 +162,7 @@ const PAGES: &[(&str, &str, &str)] = &[
     ("expander", "Expanseur de texte", "snippets raccourcis texte"),
     ("color", "Pipette (historique)", "couleur color"),
     ("mixer", "Volume", "son audio mixeur"),
+    ("dock", "Barre des tâches", "dock taskbar fenêtres épingler applications"),
     ("monitor", "Moniteur", "cpu ram mémoire réseau processus"),
     ("startup", "Démarrage", "démarrage startup boot"),
     ("cleaner", "Nettoyage", "nettoyer temp cache node_modules espace"),

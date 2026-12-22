@@ -1,6 +1,7 @@
 //! Icône de la zone de notification et son menu.
 
 use crate::bar::toggle_widget;
+use crate::dock;
 use crate::settings::{AppState, Settings};
 use crate::shortcuts::start_color_pick;
 use crate::app_windows::{show_main, toggle_palette};
@@ -18,6 +19,10 @@ pub fn tray_menu(app: &AppHandle, s: &Settings) -> tauri::Result<Menu<tauri::Wry
     }
     let label = if s.widget_enabled { "Masquer la barre flottante" } else { "Afficher la barre flottante" };
     menu.append(&MenuItem::with_id(app, "widget", label, true, None::<&str>)?)?;
+    if s.module_on("dock") {
+        let label = if s.dock_enabled { "Masquer la barre des tâches de Kiosky" } else { "Afficher la barre des tâches de Kiosky" };
+        menu.append(&MenuItem::with_id(app, "dock", label, true, None::<&str>)?)?;
+    }
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&MenuItem::with_id(app, "quit", "Quitter", true, None::<&str>)?)?;
     Ok(menu)
@@ -36,6 +41,7 @@ pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             "palette" => toggle_palette(app),
             "picker" => start_color_pick(app, false),
             "widget" => toggle_widget(app),
+            "dock" => dock::toggle(app),
             "quit" => app.exit(0),
             _ => {}
         })

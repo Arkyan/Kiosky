@@ -4,7 +4,7 @@ use crate::bar::apply_widget;
 use crate::settings::{AppState, Settings};
 use crate::shortcuts::{register_shortcuts, shortcut_list};
 use crate::tray::tray_menu;
-use crate::{expander, settings};
+use crate::{dock, expander, settings};
 use tauri::{AppHandle, State};
 use tauri_plugin_autostart::ManagerExt;
 
@@ -57,9 +57,15 @@ pub fn save_settings(app: AppHandle, state: State<'_, AppState>, mut settings: S
     settings::save(&state.path, &settings)?;
     let widget_changed = (old.widget_enabled, &old.widget_items, &old.widget_order, &old.widget_mode, old.widget_vertical, old.widget_opacity)
         != (settings.widget_enabled, &settings.widget_items, &settings.widget_order, &settings.widget_mode, settings.widget_vertical, settings.widget_opacity);
+    // Les modules désactivés disparaissent aussi de la barre des tâches.
+    let dock_changed = (old.dock_active(), old.dock_full, old.dock_hide, &old.dock_pins, &old.dock_items, &old.disabled_modules)
+        != (settings.dock_active(), settings.dock_full, settings.dock_hide, &settings.dock_pins, &settings.dock_items, &settings.disabled_modules);
     *state.settings.lock().unwrap() = settings.clone();
     if widget_changed {
         apply_widget(&app, &settings);
+    }
+    if dock_changed {
+        dock::apply(&app, &settings);
     }
     Ok(())
 }

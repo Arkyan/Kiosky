@@ -3,6 +3,7 @@ import ConverterPage from "../pages/ConverterPage.svelte";
 import ExpanderPage from "../pages/ExpanderPage.svelte";
 import ColorPage from "../pages/ColorPage.svelte";
 import MixerPage from "../pages/MixerPage.svelte";
+import DockPage from "../pages/DockPage.svelte";
 import ProjectsPage from "../pages/ProjectsPage.svelte";
 import FoldersPage from "../pages/FoldersPage.svelte";
 import EnvPage from "../pages/EnvPage.svelte";
@@ -29,6 +30,7 @@ export const MODULES: ModuleInfo[] = [
   { id: "expander", label: "Expanseur de texte", icon: "keyboard", group: "Outils", description: "Déclencheurs remplacés par du texte (coupe le hook clavier)", page: ExpanderPage },
   { id: "color", label: "Pipette", icon: "pipette", group: "Outils", description: "Raccourci, menu de l'icône et historique des couleurs", page: ColorPage },
   { id: "mixer", label: "Volume", icon: "volume", group: "Outils", description: "Volume par application et préréglages", page: MixerPage },
+  { id: "dock", label: "Barre des tâches", icon: "dock", group: "Outils", description: "Applications épinglées, fenêtres ouvertes et outils de dev en bas de l'écran", page: DockPage },
   { id: "projects", label: "Projets", icon: "code", group: "Dev", description: "Lanceur de projets, aussi dans la palette", page: ProjectsPage },
   { id: "folders", label: "Dossiers", icon: "folder", group: "Dev", description: "Raccourcis clavier vers les dossiers favoris", page: FoldersPage },
   { id: "env", label: "Variables", icon: "variable", group: "Dev", description: "PATH et variables d'environnement", page: EnvPage },

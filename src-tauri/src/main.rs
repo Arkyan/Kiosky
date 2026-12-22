@@ -13,6 +13,7 @@ mod commands;
 mod containers;
 mod converter;
 mod devtools;
+mod dock;
 mod envvars;
 mod expander;
 mod icons;
@@ -30,6 +31,7 @@ mod shell;
 mod shortcuts;
 mod ssh;
 mod startup;
+mod taskwindows;
 mod tray;
 mod units;
 mod util;
@@ -106,6 +108,8 @@ fn main() {
                 let _ = handle.emit_to("main", "monitor-top", top);
                 let _ = handle.emit_to("widget", "monitor-sample", sample);
                 let _ = handle.emit_to("widget", "monitor-top", top);
+                let _ = handle.emit_to("dock", "monitor-sample", sample);
+                let _ = handle.emit_to("dock", "monitor-top", top);
                 bar::widget_tick(&handle);
             });
 
@@ -116,6 +120,9 @@ fn main() {
             }
             if initial.widget_enabled {
                 bar::create_widget(app.handle());
+            }
+            if initial.dock_active() {
+                dock::apply(app.handle(), &initial);
             }
             Ok(())
         })
@@ -137,6 +144,17 @@ fn main() {
                     let own = w.hwnd().map(|h| h.0 as isize).unwrap_or(0);
                     if widget::foreground() != own {
                         let _ = w.hide();
+                    }
+                });
+            }
+            // Clic ailleurs : le menu de la barre des tâches se ferme (même délai que la palette).
+            WindowEvent::Focused(false) if window.label() == "dockmenu" => {
+                let w = window.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(60));
+                    let own = w.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+                    if widget::foreground() != own {
+                        dock::hide_menu(w.app_handle());
                     }
                 });
             }
@@ -231,6 +249,13 @@ fn main() {
             bar::show_tip,
             bar::place_tip,
             bar::hide_tip,
+            dock::get_dock_apps,
+            dock::fit_dock,
+            dock::open_dock_menu,
+            dock::place_dock_menu,
+            dock::close_dock_menu,
+            dock::dock_action,
+            dock::import_dock_pins,
             commands::audio::media_control,
             commands::audio::get_volume,
             commands::settings::get_autostart,

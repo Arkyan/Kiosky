@@ -96,7 +96,7 @@ fn file_name(path: &str) -> String {
 }
 
 /// « spotify.exe » → « Spotify », avec quelques noms connus plus jolis.
-fn pretty_name(key: &str) -> String {
+pub fn pretty_name(key: &str) -> String {
     let stem = key.trim_end_matches(".exe");
     let known = match stem {
         "chrome" => "Google Chrome",

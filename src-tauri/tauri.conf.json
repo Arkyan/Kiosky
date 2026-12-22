@@ -93,6 +93,40 @@
         "focusable": false,
         "create": false,
         "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --renderer-process-limit=1 --disable-gpu"
+      },
+      {
+        "label": "dock",
+        "title": "Barre des tâches de Kiosky",
+        "url": "index.html#dock",
+        "width": 600,
+        "height": 56,
+        "visible": false,
+        "decorations": false,
+        "transparent": false,
+        "shadow": false,
+        "resizable": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "focus": false,
+        "create": false,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --renderer-process-limit=1 --disable-gpu"
+      },
+      {
+        "label": "dockmenu",
+        "title": "Menu de la barre des tâches",
+        "url": "index.html#dockmenu",
+        "width": 280,
+        "height": 200,
+        "visible": false,
+        "decorations": false,
+        "transparent": false,
+        "shadow": true,
+        "resizable": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "focus": false,
+        "create": false,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --renderer-process-limit=1 --disable-gpu"
       }
     ],
     "security": {

@@ -1,13 +1,15 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permissions des fenêtres de Kiosky (principale, palette, loupe, barre flottante)",
+  "description": "Permissions des fenêtres de Kiosky (principale, palette, loupe, barre flottante, barre des tâches)",
   "windows": [
     "main",
     "palette",
     "picker",
     "widget",
-    "tip"
+    "tip",
+    "dock",
+    "dockmenu"
   ],
   "permissions": [
     "core:default",

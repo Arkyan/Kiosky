@@ -100,6 +100,22 @@ pub fn round_corners(raw: isize, small: bool) {
     }
 }
 
+/// Coins droits (barre collée aux bords de l'écran), ou arrondis normaux.
+pub fn square_corners(raw: isize, square: bool) {
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND,
+    };
+    let pref = if square { DWMWCP_DONOTROUND } else { DWMWCP_ROUND };
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            HWND(raw as _),
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &pref as *const _ as *const _,
+            std::mem::size_of_val(&pref) as u32,
+        );
+    }
+}
+
 /// Thème clair de Windows pour les applications ?
 pub fn light_theme() -> bool {
     use winreg::enums::HKEY_CURRENT_USER;

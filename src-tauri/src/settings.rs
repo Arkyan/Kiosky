@@ -36,6 +36,14 @@ pub struct FolderShortcut {
     pub open_with: String,
 }
 
+/// Application épinglée à la barre des tâches de Kiosky
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct DockPin {
+    /// « app:<identifiant> » ou « exe:<chemin> » (voir taskwindows.rs)
+    pub id: String,
+    pub name: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Settings {
@@ -88,6 +96,15 @@ pub struct Settings {
     pub widget_vertical: bool,
     /// Opacité du fond, de 0.3 à 1
     pub widget_opacity: f32,
+    /// Barre des tâches de Kiosky
+    pub dock_enabled: bool,
+    /// Sur toute la largeur de l'écran, collée au bord
+    pub dock_full: bool,
+    /// S'efface quand la fenêtre utilisée passe à sa place
+    pub dock_hide: bool,
+    pub dock_pins: Vec<DockPin>,
+    /// Éléments affichés à droite (« projects », « docker », « clock »…), dans l'ordre
+    pub dock_items: Vec<String>,
     /// Cherche une nouvelle version au lancement, puis de temps en temps
     pub update_check: bool,
     /// Applications dont on ne propose plus la mise à jour (identifiants winget)
@@ -113,6 +130,10 @@ impl Settings {
 
     pub fn expander_active(&self) -> bool {
         self.expander_enabled && self.module_on("expander")
+    }
+
+    pub fn dock_active(&self) -> bool {
+        self.dock_enabled && self.module_on("dock")
     }
 
     pub fn tooltip_active(&self) -> bool {
@@ -162,6 +183,11 @@ impl Default for Settings {
             widget_pos: None,
             widget_vertical: false,
             widget_opacity: 0.85,
+            dock_enabled: false,
+            dock_full: false,
+            dock_hide: true,
+            dock_pins: vec![],
+            dock_items: ["projects", "docker", "ports", "ssh", "cpu", "ram", "clock"].iter().map(|s| s.to_string()).collect(),
             update_check: true,
             updates_ignored: vec![],
             ai_provider: "claude".into(),

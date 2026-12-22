@@ -8,7 +8,7 @@ use crate::{settings, widget};
 use std::sync::Mutex;
 use std::time::Duration;
 use std::sync::atomic::{AtomicU64, Ordering};
-use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, WebviewWindow};
 
 /// Compteur de déplacements : on n'enregistre la position qu'une fois la souris arrêtée.
 static WIDGET_MOVES: AtomicU64 = AtomicU64::new(0);
@@ -17,7 +17,7 @@ pub fn widget_raw(app: &AppHandle) -> Option<isize> {
     app.get_webview_window("widget")?.hwnd().ok().map(|h| h.0 as isize)
 }
 
-/// Crée la barre flottante et son infobulle (dans cet ordre : l'infobulle s'y rattache).
+/// Crée la barre flottante et son infobulle.
 pub fn create_widget(app: &AppHandle) {
     if window(app, "widget").is_some() {
         window(app, "tip");
@@ -52,14 +52,27 @@ pub fn apply_widget(app: &AppHandle, s: &Settings) {
     } else {
         // Désactivée : on libère ses deux moteurs web plutôt que de les garder cachés.
         widget::guard(None);
-        for label in ["tip", "widget"] {
-            if let Some(w) = app.get_webview_window(label) {
-                let _ = w.destroy();
-            }
+        release_tip(app, "widget");
+        if let Some(w) = app.get_webview_window("widget") {
+            let _ = w.destroy();
         }
     }
     if let (Some(tray), Ok(menu)) = (app.tray_by_id("toolbox"), tray_menu(app, s)) {
         let _ = tray.set_menu(Some(menu));
+    }
+}
+
+/// À appeler avant de détruire la barre `label`. L'infobulle sert aux deux barres : elle reste si
+/// l'autre est là. Détachée d'abord, sinon Windows la détruirait avec sa propriétaire.
+pub fn release_tip(app: &AppHandle, label: &str) {
+    let Some(tip) = app.get_webview_window("tip") else { return };
+    let _ = tip.hide();
+    if let Ok(h) = tip.hwnd() {
+        widget::set_owner(h.0 as isize, 0);
+    }
+    let other = if label == "dock" { "widget" } else { "dock" };
+    if app.get_webview_window(other).is_none() {
+        let _ = tip.destroy();
     }
 }
 
@@ -137,13 +150,13 @@ pub fn get_battery() -> widget::Battery {
 /// Numéro de l'infobulle demandée : une réponse tardive d'une infobulle déjà masquée est ignorée.
 static TIP_SEQ: AtomicU64 = AtomicU64::new(0);
 
-/// Point d'ancrage (centre de l'élément survolé), en pixels CSS dans la barre flottante.
-static TIP_ANCHOR: Mutex<(f64, f64)> = Mutex::new((0.0, 0.0));
+/// Barre qui demande l'infobulle, et élément survolé (gauche, largeur) en pixels CSS dans cette barre.
+static TIP_ANCHOR: Mutex<(String, f64, f64)> = Mutex::new((String::new(), 0.0, 0.0));
 
 #[tauri::command]
-pub fn show_tip(app: AppHandle, text: String, anchor_x: f64, anchor_w: f64) -> u64 {
+pub fn show_tip(app: AppHandle, window: WebviewWindow, text: String, anchor_x: f64, anchor_w: f64) -> u64 {
     let seq = TIP_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
-    *TIP_ANCHOR.lock().unwrap() = (anchor_x, anchor_w);
+    *TIP_ANCHOR.lock().unwrap() = (window.label().to_string(), anchor_x, anchor_w);
     let _ = app.emit_to("tip", "tip-content", serde_json::json!({ "text": text, "seq": seq }));
     seq
 }
@@ -155,15 +168,18 @@ pub fn place_tip(app: AppHandle, width: f64, height: f64, seq: u64) -> Result<()
     if seq != TIP_SEQ.load(Ordering::Relaxed) {
         return Ok(()); // déjà masquée ou remplacée
     }
-    let (Some(tip), Some(bar)) = (app.get_webview_window("tip"), app.get_webview_window("widget")) else {
+    let (label, ax, aw) = TIP_ANCHOR.lock().unwrap().clone();
+    let (Some(tip), Some(bar)) = (app.get_webview_window("tip"), app.get_webview_window(&label)) else {
         return Ok(());
     };
+    if let (Ok(t), Ok(b)) = (tip.hwnd(), bar.hwnd()) {
+        widget::set_owner(t.0 as isize, b.0 as isize);
+    }
     tip.set_size(LogicalSize::new(width.ceil(), height.ceil())).map_err(|e| e.to_string())?;
     let scale = bar.scale_factor().map_err(|e| e.to_string())?;
     let bar_pos = bar.outer_position().map_err(|e| e.to_string())?;
     let bar_size = bar.outer_size().map_err(|e| e.to_string())?;
     let size = tip.outer_size().map_err(|e| e.to_string())?;
-    let (ax, aw) = *TIP_ANCHOR.lock().unwrap();
     let gap = (6.0 * scale) as i32;
     let center = bar_pos.x + ((ax + aw / 2.0) * scale) as i32;
     let mut x = center - size.width as i32 / 2;

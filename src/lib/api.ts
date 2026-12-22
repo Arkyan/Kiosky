@@ -30,6 +30,11 @@ export type Settings = {
   widget_pos: [number, number] | null;
   widget_vertical: boolean;
   widget_opacity: number;
+  dock_enabled: boolean;
+  dock_full: boolean;
+  dock_hide: boolean;
+  dock_pins: { id: string; name: string }[];
+  dock_items: string[];
   update_check: boolean;
   updates_ignored: string[];
   ai_provider: "claude" | "gemini";
@@ -40,6 +45,21 @@ export type Settings = {
   project_opened: Record<string, number>;
   ssh_tunnels: SshTunnel[];
   ssh_projects: SshProject[];
+};
+export type DockWindow = { hwnd: number; title: string; active: boolean; minimized: boolean };
+export type DockApp = { id: string; name: string; pinned: boolean; windows: DockWindow[] };
+/** Ligne d'un menu de la barre des tâches : une action, un séparateur (`sep`) ou un simple texte. */
+export type DockMenuItem = {
+  label?: string;
+  hint?: string;
+  icon?: string;
+  action?: string;
+  /** Action du bouton de fermeture, à droite */
+  close?: string;
+  active?: boolean;
+  dim?: boolean;
+  danger?: boolean;
+  sep?: boolean;
 };
 export type Project = {
   name: string;
@@ -318,6 +338,14 @@ export const api = {
   showTip: (text: string, anchorX: number, anchorW: number) => invoke<number>("show_tip", { text, anchorX, anchorW }),
   placeTip: (width: number, height: number, seq: number) => invoke<void>("place_tip", { width, height, seq }),
   hideTip: () => invoke<void>("hide_tip"),
+  getDockApps: () => invoke<DockApp[]>("get_dock_apps"),
+  fitDock: (width: number, height: number) => invoke<void>("fit_dock", { width, height }),
+  openDockMenu: (key: string, center: number, items: { title: string; items: DockMenuItem[] }) =>
+    invoke<void>("open_dock_menu", { key, center, items }),
+  placeDockMenu: (width: number, height: number) => invoke<void>("place_dock_menu", { width, height }),
+  closeDockMenu: () => invoke<void>("close_dock_menu"),
+  dockAction: (action: string) => invoke<void>("dock_action", { action }),
+  importDockPins: () => invoke<number>("import_dock_pins"),
   mediaControl: (action: "toggle" | "next" | "prev") => invoke<void>("media_control", { action }),
   getVolume: () => invoke<{ volume: number; muted: boolean }>("get_volume"),
   getBattery: () => invoke<{ present: boolean; percent: number; charging: boolean }>("get_battery"),

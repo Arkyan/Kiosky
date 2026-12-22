@@ -4,7 +4,6 @@
 //! quand on en a besoin, forcément après l'initialisation (les réglages sont prêts), et la fenêtre
 //! principale est détruite à la fermeture. Moins de moteurs web en mémoire.
 
-use crate::bar::widget_raw;
 use crate::widget;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WebviewWindowBuilder};
 
@@ -46,20 +45,17 @@ pub fn window(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
         "picker" => {
             let _ = w.set_ignore_cursor_events(true);
         }
-        // Barre flottante : apparition et disparition sans animation.
-        "widget" => {
+        // Barres et menu : apparition et disparition sans animation.
+        "widget" | "dock" | "dockmenu" => {
             if let Some(raw) = raw {
                 widget::disable_animations(raw);
             }
         }
-        // Infobulle : traversée par la souris, instantanée, toujours au-dessus de la barre.
+        // Infobulle : traversée par la souris, instantanée, au-dessus de la barre qui la demande (bar::place_tip).
         "tip" => {
             let _ = w.set_ignore_cursor_events(true);
             if let Some(raw) = raw {
                 widget::disable_animations(raw);
-                if let Some(bar) = widget_raw(app) {
-                    widget::set_owner(raw, bar);
-                }
             }
         }
         _ => {}

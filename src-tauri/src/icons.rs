@@ -32,6 +32,8 @@ fn shell_target(action: &str) -> Option<String> {
     let (verb, arg) = action.split_once(':')?;
     match verb {
         "app" => Some(format!("shell:AppsFolder\\{arg}")),
+        // Programme absent du menu Démarrer (barre des tâches).
+        "exe" => Some(arg.to_string()),
         "run" => {
             let path = std::path::Path::new(&std::env::var("SystemRoot").ok()?).join("System32").join(arg);
             path.exists().then(|| path.display().to_string())
