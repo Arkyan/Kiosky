@@ -10,7 +10,7 @@ use crate::commands::palette::run_action;
 use crate::settings::{AppState, DockPin, Settings};
 use crate::taskwindows::{self, App, Index, Tracker};
 use crate::tray::tray_menu;
-use crate::{search, settings, taskbar, util, widget};
+use crate::{search, settings, startmenu, taskbar, util, widget};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicIsize, Ordering};
 use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
@@ -66,6 +66,7 @@ pub fn apply(app: &AppHandle, s: &Settings) {
         let _busy = BUSY.lock().unwrap();
         let s = app.state::<AppState>().settings.lock().unwrap().clone();
         if s.dock_active() { open(&app, &s) } else { close(&app) }
+        startmenu::configure_key(&app, s.dock_active() && s.dock_winkey);
     });
 }
 
@@ -84,6 +85,18 @@ fn open(app: &AppHandle, s: &Settings) {
     static START: Once = Once::new();
     START.call_once(|| start(app.clone()));
     let _ = app.emit_to("dock", "dock-config", ());
+    startmenu::prepare(app);
+}
+
+/// Milieu et haut de la barre à l'écran, pour poser le menu des applis au-dessus.
+pub fn anchor() -> Option<(i32, i32)> {
+    let raw = DOCK.load(Ordering::SeqCst);
+    let mut r = RECT::default();
+    // Sans taille donnée par l'interface, la barre n'est pas encore à sa place.
+    if raw == 0 || SIZE.lock().unwrap().1 == 0.0 || unsafe { GetWindowRect(HWND(raw as _), &mut r) }.is_err() {
+        return None;
+    }
+    Some(((r.left + r.right) / 2, r.top))
 }
 
 fn close(app: &AppHandle) {
@@ -97,6 +110,7 @@ fn close(app: &AppHandle) {
     }
     taskbar::show(); // avant de détruire la fenêtre qui réserve l'espace
     release_tip(app, "dock");
+    startmenu::destroy(app);
     for label in ["dockmenu", "dock"] {
         if let Some(w) = app.get_webview_window(label) {
             let _ = w.destroy();
@@ -233,7 +247,7 @@ fn start(app: AppHandle) {
 }
 
 fn is_ours(h: isize) -> bool {
-    h == DOCK.load(Ordering::SeqCst) || h == MENU.load(Ordering::SeqCst)
+    h == DOCK.load(Ordering::SeqCst) || h == MENU.load(Ordering::SeqCst) || h == startmenu::raw()
 }
 
 /// Bureau et barre des tâches de Windows.
@@ -314,7 +328,7 @@ fn place(full: bool, hide: bool, replace: bool, covered_since: &mut Option<Insta
         let at_edge = cursor.y >= screen.bottom - 2 && (screen.left..screen.right).contains(&cursor.x);
         // Barre affichée : elle reste tant que la souris est dessus, ou entre elle et le bord.
         let over = visible && cursor.y >= want.top && cursor.y < screen.bottom && (want.left..want.right).contains(&cursor.x);
-        let menu = !MENU_OPEN.lock().unwrap().0.is_empty();
+        let menu = !MENU_OPEN.lock().unwrap().0.is_empty() || startmenu::is_open();
         let show = if !allowed || widget::fullscreen_app(raw) {
             false
         } else if !hide || at_edge || over || menu || !covered(&want) {
@@ -427,15 +441,24 @@ pub async fn dock_action(app: AppHandle, state: State<'_, AppState>, action: Str
             _ => run_action(app.clone(), state, arg.to_string()).await,
         },
         "pin" => {
-            let a = find_app(arg)?;
+            // Une application de la barre, ou du menu des applis.
+            let listed = || search::start_apps().into_iter().find(|(_, id)| arg.strip_prefix("app:") == Some(id));
+            let pin = match find_app(arg) {
+                Ok(a) => DockPin { id: a.id, name: a.name },
+                Err(e) => listed().map(|(name, _)| DockPin { id: arg.to_string(), name }).ok_or(e)?,
+            };
             update_settings(&app, |s| {
-                if !s.dock_pins.iter().any(|p| p.id == a.id) {
-                    s.dock_pins.push(DockPin { id: a.id, name: a.name });
+                if !s.dock_pins.iter().any(|p| p.id == pin.id) {
+                    s.dock_pins.push(pin);
                 }
             })
         }
         "unpin" => update_settings(&app, |s| s.dock_pins.retain(|p| p.id != arg)),
         "hide" => update_settings(&app, |s| s.dock_enabled = false),
+        "start" => {
+            std::thread::spawn(move || startmenu::toggle(&app));
+            Ok(())
+        }
         "palette" => {
             // Depuis un autre fil : la palette est peut-être à créer.
             std::thread::spawn(move || toggle_palette(&app));

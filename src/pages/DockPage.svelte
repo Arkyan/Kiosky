@@ -75,6 +75,13 @@
   </div>
   <div class="row">
     <div class="grow">
+      <div class="strong">Ouvrir le menu des applis avec la touche Windows</div>
+      <div class="small muted">À la place du menu Démarrer, tant que la barre est affichée. Les autres raccourcis (Win+E, Win+L…) ne changent pas. Le menu s'ouvre aussi avec le premier bouton de la barre.</div>
+    </div>
+    <Toggle checked={s.dock_winkey} label="Ouvrir le menu des applis avec la touche Windows" onchange={(v) => { s.dock_winkey = v; saveSettings(0); }} />
+  </div>
+  <div class="row">
+    <div class="grow">
       <div class="strong">Pleine largeur</div>
       <div class="small muted">D'un bord à l'autre de l'écran, au lieu d'une barre centrée et détachée.</div>
     </div>

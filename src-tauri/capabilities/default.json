@@ -9,7 +9,8 @@
     "widget",
     "tip",
     "dock",
-    "dockmenu"
+    "dockmenu",
+    "start"
   ],
   "permissions": [
     "core:default",

@@ -34,6 +34,7 @@ export type Settings = {
   dock_full: boolean;
   dock_hide: boolean;
   dock_replace: boolean;
+  dock_winkey: boolean;
   dock_pins: { id: string; name: string }[];
   dock_items: string[];
   update_check: boolean;
@@ -48,6 +49,7 @@ export type Settings = {
   ssh_projects: SshProject[];
 };
 export type DockWindow = { hwnd: number; title: string; active: boolean; minimized: boolean };
+export type StartApp = { name: string; action: string };
 export type DockApp = { id: string; name: string; pinned: boolean; windows: DockWindow[] };
 /** Ligne d'un menu de la barre des tâches : une action, un séparateur (`sep`) ou un simple texte. */
 export type DockMenuItem = {
@@ -346,6 +348,8 @@ export const api = {
   placeDockMenu: (width: number, height: number) => invoke<void>("place_dock_menu", { width, height }),
   closeDockMenu: () => invoke<void>("close_dock_menu"),
   dockAction: (action: string) => invoke<void>("dock_action", { action }),
+  getStartApps: () => invoke<StartApp[]>("get_start_apps"),
+  hideStartMenu: () => invoke<void>("hide_start_menu"),
   importDockPins: () => invoke<number>("import_dock_pins"),
   mediaControl: (action: "toggle" | "next" | "prev") => invoke<void>("media_control", { action }),
   getVolume: () => invoke<{ volume: number; muted: boolean }>("get_volume"),

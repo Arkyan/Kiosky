@@ -1,11 +1,26 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, type Snippet } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { api, copyText, type ConvResult, type ShellOutput } from "./api";
   import Chat from "./Chat.svelte";
   import Icon from "./Icon.svelte";
 
-  let { palette = false, chat = $bindable(false) }: { palette?: boolean; chat?: boolean } = $props();
+  let {
+    palette = false,
+    chat = $bindable(false),
+    onclose = api.hidePalette,
+    idle,
+    onidlekey,
+  }: {
+    palette?: boolean;
+    chat?: boolean;
+    /** Ferme la fenêtre qui héberge la palette */
+    onclose?: () => void;
+    /** Affiché à la place des plus utilisés tant que le champ est vide (menu des applis) */
+    idle?: Snippet;
+    /** Touches pendant ce temps ; true : traitée */
+    onidlekey?: (e: KeyboardEvent) => boolean;
+  } = $props();
 
   let query = $state("");
   let results = $state<ConvResult[]>([]);
@@ -98,7 +113,7 @@
   }
 
   async function loadHome() {
-    if (!palette) return;
+    if (!palette || idle) return;
     const id = ++seq;
     const r = await api.paletteHome();
     if (id === seq && !query.trim()) {
@@ -221,7 +236,7 @@
     }
     copied = i;
     setTimeout(() => (copied = -1), 900);
-    if (palette) setTimeout(() => api.hidePalette(), 220);
+    if (palette) setTimeout(() => onclose(), 220);
   }
 
   async function onkeydown(e: KeyboardEvent) {
@@ -248,6 +263,10 @@
       }
       return;
     }
+    if (idle && !query.trim() && onidlekey?.(e)) {
+      e.preventDefault();
+      return;
+    }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       if (!results.length) return;
@@ -261,7 +280,7 @@
       copy(selected);
     } else if (e.key === "Escape") {
       e.preventDefault();
-      if (palette) api.hidePalette();
+      if (palette) onclose();
       else {
         query = "";
         results = [];
@@ -364,7 +383,7 @@
             class="btn ghost mini-btn"
             onclick={() => {
               api.runAction(`shellterm:${shellOut!.cmd}`);
-              if (palette) api.hidePalette();
+              if (palette) onclose();
             }}
           >
             <Icon name="terminal" size={13} /> Terminal
@@ -374,6 +393,8 @@
       <pre class="mono">{shellOut ? shellOut.output || "(aucune sortie)" : ""}</pre>
       <div class="shell-foot">Échap : retour aux résultats · Entrée : relancer</div>
     </div>
+  {:else if idle && !query.trim()}
+    {@render idle()}
   {:else}
   <div class="results" bind:this={list}>
     {#if home}<div class="section">Les plus utilisés</div>{/if}

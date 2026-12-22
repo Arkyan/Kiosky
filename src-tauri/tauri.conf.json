@@ -127,6 +127,23 @@
         "focus": false,
         "create": false,
         "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --renderer-process-limit=1 --disable-gpu"
+      },
+      {
+        "label": "start",
+        "title": "Menu des applis",
+        "url": "index.html#start",
+        "width": 640,
+        "height": 620,
+        "visible": false,
+        "decorations": false,
+        "transparent": false,
+        "shadow": false,
+        "resizable": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "focus": false,
+        "create": false,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --renderer-process-limit=1 --disable-gpu"
       }
     ],
     "security": {

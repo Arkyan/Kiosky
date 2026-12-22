@@ -30,6 +30,7 @@ mod settings;
 mod shell;
 mod shortcuts;
 mod ssh;
+mod startmenu;
 mod startup;
 mod taskbar;
 mod taskwindows;
@@ -53,6 +54,9 @@ fn main() {
         return;
     }
     tauri::Builder::default()
+        // Sinon, l'écoute du clavier (expander.rs) ne reçoit plus rien quand une fenêtre de Kiosky a le focus :
+        // la touche Windows ne refermerait pas le menu des applis.
+        .device_event_filter(tauri::DeviceEventFilter::Always)
         // Doit être le premier plugin : une seule instance de l'app à la fois.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_autostart::init(
@@ -164,6 +168,16 @@ fn main() {
                     }
                 });
             }
+            // Menu des applis : comme la palette.
+            WindowEvent::Focused(false) if window.label() == "start" => {
+                let w = window.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(60));
+                    if startmenu::is_open() && widget::foreground() != startmenu::raw() {
+                        startmenu::hide(w.app_handle());
+                    }
+                });
+            }
             WindowEvent::Moved(pos) if window.label() == "widget" => bar::on_moved(window.app_handle(), pos.x, pos.y),
             _ => {}
         })
@@ -262,6 +276,8 @@ fn main() {
             dock::close_dock_menu,
             dock::dock_action,
             dock::import_dock_pins,
+            startmenu::get_start_apps,
+            startmenu::hide_start_menu,
             commands::audio::media_control,
             commands::audio::get_volume,
             commands::settings::get_autostart,

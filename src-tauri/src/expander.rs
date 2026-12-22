@@ -85,17 +85,27 @@ pub fn start() {
 }
 
 unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code == HC_ACTION as i32 && crate::startmenu::on_key(wparam.0 as u32, &*(lparam.0 as *const KBDLLHOOKSTRUCT)) {
+        return LRESULT(1); // la touche Windows ouvre notre menu
+    }
     if code == HC_ACTION as i32 && ENABLED.load(Ordering::Relaxed) {
         let msg = wparam.0 as u32;
         if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
             let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
             // On ignore nos propres frappes simulées.
-            if info.flags.0 & LLKHF_INJECTED.0 == 0 {
+            // Ni dans nos fenêtres : écrire un déclencheur dans sa page le remplacerait aussitôt.
+            if info.flags.0 & LLKHF_INJECTED.0 == 0 && !in_kiosky() {
                 on_key(info.vkCode, info.scanCode);
             }
         }
     }
     CallNextHookEx(HHOOK::default(), code, wparam, lparam)
+}
+
+fn in_kiosky() -> bool {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid)) };
+    pid == std::process::id()
 }
 
 fn is_down(vk: VIRTUAL_KEY) -> bool {

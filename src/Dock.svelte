@@ -255,8 +255,8 @@
     const a = apps.find((x) => `app:${x.id}` === key);
     if (a) return a.windows.length === 1 ? `${a.name}\n${a.windows[0].title}` : a.windows.length ? `${a.name}\n${a.windows.length} fenêtres` : a.name;
     switch (key) {
-      case "search":
-        return "Rechercher";
+      case "start":
+        return "Applications et recherche";
       case "projects":
         return "Projets";
       case "docker":
@@ -283,7 +283,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="dock" class:full {onpointerover} onpointerleave={hideTip}>
   <div class="start" bind:this={startEl}>
-    <button class="app" data-tip="search" aria-label="Rechercher" onclick={() => act("palette")}><Icon name="search" size={20} /></button>
+    <button class="app" data-tip="start" aria-label="Applications et recherche" onclick={() => act("start")}><Icon name="apps" size={20} /></button>
     <span class="split"></span>
   </div>
 
