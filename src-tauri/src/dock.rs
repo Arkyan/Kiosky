@@ -390,12 +390,18 @@ fn is_ours(h: isize) -> bool {
 
 /// Bureau et barre des tâches de Windows.
 fn is_shell(h: HWND) -> bool {
+    matches!(class_name(h).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+}
+
+/// Alt+Tab ou la vue des tâches (Windows 11, puis Windows 10) : on est en train de changer de fenêtre.
+fn is_switcher(h: HWND) -> bool {
+    matches!(class_name(h).as_str(), "XamlExplorerHostIslandWindow" | "MultitaskingViewFrame" | "TaskSwitcherWnd")
+}
+
+fn class_name(h: HWND) -> String {
     let mut class = [0u16; 64];
     let n = unsafe { GetClassNameW(h, &mut class) } as usize;
-    matches!(
-        String::from_utf16_lossy(&class[..n]).as_str(),
-        "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
-    )
+    String::from_utf16_lossy(&class[..n])
 }
 
 struct Screen {
@@ -515,6 +521,10 @@ struct Motion {
     now: Option<[f64; 4]>,
     stepped: Option<Instant>,
     covered_since: Option<Instant>,
+    /// Plus aucune fenêtre à la place de la barre
+    free_since: Option<Instant>,
+    /// Montrée au passage précédent
+    shown: bool,
 }
 
 /// Rapproche `now` de `goal`, vite puis lentement. Renvoie true une fois arrivé.
@@ -542,15 +552,28 @@ fn place_one(bar: &Bar, want: RECT, allowed: bool, hide: bool, replaces: bool, a
             && (!MENU_OPEN.lock().unwrap().0.is_empty() || popup::ALL.iter().any(|p| p.is_open())))
             || preview::is_open(&bar.label);
         let gone = !allowed || widget::fullscreen_app(raw);
-        let show = if gone {
+        // Un court délai dans les deux sens : passer d'une fenêtre à l'autre ne fait pas clignoter la barre.
+        let show = if allowed && hide && !at_edge && !menu && is_switcher(HWND(widget::foreground() as _)) {
+            motion.free_since = None;
+            motion.shown
+        } else if gone {
+            motion.free_since = None;
             false
-        } else if !hide || at_edge || over || menu || !covered(&want) {
+        } else if !hide || at_edge || over || menu {
             motion.covered_since = None;
             true
+        } else if covered(&want) {
+            motion.free_since = None;
+            motion.shown && motion.covered_since.get_or_insert_with(Instant::now).elapsed() < Duration::from_millis(350)
         } else {
-            // Un court délai : passer d'une fenêtre à l'autre ne fait pas clignoter la barre.
-            motion.covered_since.get_or_insert_with(Instant::now).elapsed() < Duration::from_millis(350)
+            // Entre deux fenêtres, Windows n'en met aucune au premier plan pendant un instant.
+            let free = motion.free_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(200);
+            if free {
+                motion.covered_since = None;
+            }
+            motion.shown || free
         };
+        motion.shown = show;
         if bar.label == "dock" {
             taskbar::set_replaced_by(replaces.then_some((want, screen.left, screen.right)), !show);
         }
