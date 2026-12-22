@@ -62,9 +62,16 @@
   <div class="row">
     <div class="grow">
       <div class="strong">Afficher la barre</div>
-      <div class="small muted">Sur l'écran principal, juste au-dessus de celle de Windows, qui reste en place.</div>
+      <div class="small muted">Sur l'écran principal, {s.dock_replace ? "à la place de celle de Windows" : "juste au-dessus de celle de Windows"}.</div>
     </div>
     <Toggle checked={s.dock_enabled} label="Afficher la barre" onchange={(v) => { s.dock_enabled = v; saveSettings(0); }} />
+  </div>
+  <div class="row">
+    <div class="grow">
+      <div class="strong">Remplacer celle de Windows</div>
+      <div class="small muted">La barre de Windows est masquée, et revient dès que Kiosky se ferme, même en cas de plantage. La flèche à droite de la barre la remontre un instant, pour les icônes de notification, le Wi-Fi ou le volume.</div>
+    </div>
+    <Toggle checked={s.dock_replace} label="Remplacer celle de Windows" onchange={(v) => { s.dock_replace = v; saveSettings(0); }} />
   </div>
   <div class="row">
     <div class="grow">
@@ -76,7 +83,7 @@
   <div class="row">
     <div class="grow">
       <div class="strong">S'effacer devant les fenêtres</div>
-      <div class="small muted">La barre se cache quand la fenêtre utilisée la recouvre. Amène la souris tout en bas de l'écran pour la revoir.</div>
+      <div class="small muted">La barre se cache quand la fenêtre utilisée la recouvre. Amène la souris tout en bas de l'écran pour la revoir. Désactivé, les fenêtres agrandies s'arrêtent au-dessus de la barre{s.dock_replace ? "" : " si elle remplace celle de Windows"}.</div>
     </div>
     <Toggle checked={s.dock_hide} label="S'effacer devant les fenêtres" onchange={(v) => { s.dock_hide = v; saveSettings(0); }} />
   </div>

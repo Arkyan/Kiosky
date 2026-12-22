@@ -10,7 +10,7 @@ use crate::commands::palette::run_action;
 use crate::settings::{AppState, DockPin, Settings};
 use crate::taskwindows::{self, App, Index, Tracker};
 use crate::tray::tray_menu;
-use crate::{search, settings, util, widget};
+use crate::{search, settings, taskbar, util, widget};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicIsize, Ordering};
 use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
@@ -95,6 +95,7 @@ fn close(app: &AppHandle) {
     if app.get_webview_window("dock").is_none() {
         return;
     }
+    taskbar::show(); // avant de détruire la fenêtre qui réserve l'espace
     release_tip(app, "dock");
     for label in ["dockmenu", "dock"] {
         if let Some(w) = app.get_webview_window(label) {
@@ -162,19 +163,35 @@ fn start(app: AppHandle) {
         let mut start_apps = Vec::new();
         let mut read_at: Option<Instant> = None;
         let mut covered_since: Option<Instant> = None;
+        let mut replaced = None;
+        let mut move_widget: Option<Instant> = None;
         loop {
+            // La barre flottante se pose sur la barre du bas, celle de Windows ou la nôtre : elle suit.
+            let place_now = taskbar::replaced_by();
+            if place_now != replaced {
+                replaced = place_now;
+                // Celle de Windows met un instant à reprendre sa place.
+                move_widget = Some(Instant::now() + Duration::from_millis(if replaced.is_some() { 150 } else { 1000 }));
+            }
+            if move_widget.is_some_and(|t| Instant::now() >= t) {
+                move_widget = None;
+                let _ = app.emit_to("widget", "widget-config", ());
+            }
             if !ACTIVE.load(Ordering::SeqCst) {
+                // Aussi ici : ce fil a pu la masquer pendant que la barre se fermait.
+                taskbar::set_replaced_by(None, false);
+                taskbar::show();
                 std::thread::sleep(Duration::from_millis(400));
                 read_at = None;
                 continue;
             }
             std::thread::sleep(Duration::from_millis(60));
-            let (full, hide) = {
+            let (full, hide, replace) = {
                 let state = app.state::<AppState>();
                 let s = state.settings.lock().unwrap();
-                (s.dock_full, s.dock_hide)
+                (s.dock_full, s.dock_hide, s.dock_replace)
             };
-            place(full, hide, &mut covered_since);
+            place(full, hide, replace, &mut covered_since);
 
             // Un relevé de secours toutes les 2 s, au cas où un changement n'aurait pas été signalé.
             let age = read_at.map(|t| t.elapsed()).unwrap_or(Duration::MAX);
@@ -229,7 +246,8 @@ fn is_shell(h: HWND) -> bool {
     )
 }
 
-/// Bas de la zone de travail de l'écran principal : juste au-dessus de la barre de Windows.
+/// Bas de `work` : la zone de travail de l'écran principal, juste au-dessus de la barre de Windows,
+/// ou l'écran entier quand elle est masquée.
 fn target(work: &RECT, scale: f64, size: (f64, f64), full: bool) -> RECT {
     let gap = if full { 0 } else { (GAP * scale).round() as i32 };
     let max = work.right - work.left - 2 * gap;
@@ -260,7 +278,7 @@ fn covered(place: &RECT) -> bool {
 }
 
 /// Tient la barre à sa place, et la montre ou la cache.
-fn place(full: bool, hide: bool, covered_since: &mut Option<Instant>) {
+fn place(full: bool, hide: bool, replace: bool, covered_since: &mut Option<Instant>) {
     let raw = DOCK.load(Ordering::SeqCst);
     let size = *SIZE.lock().unwrap();
     if raw == 0 || size.1 == 0.0 {
@@ -272,7 +290,17 @@ fn place(full: bool, hide: bool, covered_since: &mut Option<Instant>) {
         if !GetMonitorInfoW(MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY), &mut info).as_bool() {
             return;
         }
-        let want = target(&info.rcWork, GetDpiForWindow(own).max(96) as f64 / 96.0, size, full);
+        let screen = info.rcMonitor;
+        let base = if replace { screen } else { info.rcWork };
+        let want = target(&base, GetDpiForWindow(own).max(96) as f64 / 96.0, size, full);
+        let allowed = if replace {
+            // Une barre qui s'efface ne réserve rien. Sinon, autant d'écart au-dessus qu'en dessous.
+            let height = (want.bottom - want.top) + 2 * (screen.bottom - want.bottom);
+            taskbar::hold(raw, &screen, (!hide).then_some(height))
+        } else {
+            taskbar::show();
+            true
+        };
         let mut now = RECT::default();
         let _ = GetWindowRect(own, &mut now);
         if now != want {
@@ -283,12 +311,11 @@ fn place(full: bool, hide: bool, covered_since: &mut Option<Instant>) {
         let visible = IsWindowVisible(own).as_bool();
         let mut cursor = POINT::default();
         let _ = GetCursorPos(&mut cursor);
-        let screen = info.rcMonitor;
         let at_edge = cursor.y >= screen.bottom - 2 && (screen.left..screen.right).contains(&cursor.x);
         // Barre affichée : elle reste tant que la souris est dessus, ou entre elle et le bord.
         let over = visible && cursor.y >= want.top && cursor.y < screen.bottom && (want.left..want.right).contains(&cursor.x);
         let menu = !MENU_OPEN.lock().unwrap().0.is_empty();
-        let show = if widget::fullscreen_app(raw) {
+        let show = if !allowed || widget::fullscreen_app(raw) {
             false
         } else if !hide || at_edge || over || menu || !covered(&want) {
             *covered_since = None;
@@ -297,6 +324,7 @@ fn place(full: bool, hide: bool, covered_since: &mut Option<Instant>) {
             // Un court délai : passer d'une fenêtre à l'autre ne fait pas clignoter la barre.
             covered_since.get_or_insert_with(Instant::now).elapsed() < Duration::from_millis(350)
         };
+        taskbar::set_replaced_by(replace.then_some((want, screen.left, screen.right)), !show);
         if show != visible {
             let _ = ShowWindowAsync(own, if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
             if show {
@@ -411,6 +439,15 @@ pub async fn dock_action(app: AppHandle, state: State<'_, AppState>, action: Str
         "palette" => {
             // Depuis un autre fil : la palette est peut-être à créer.
             std::thread::spawn(move || toggle_palette(&app));
+            Ok(())
+        }
+        // Remontre un instant la barre de Windows : icônes de notification, Wi-Fi, volume.
+        "wintaskbar" => {
+            taskbar::peek();
+            Ok(())
+        }
+        "quit" => {
+            app.exit(0);
             Ok(())
         }
         "main" => {

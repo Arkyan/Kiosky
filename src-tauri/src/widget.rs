@@ -1,6 +1,7 @@
 //! Barre flottante : position (libre ou posée sur la barre des tâches), maintien au premier plan,
 //! masquage automatique quand une application passe en plein écran.
 
+use crate::taskbar;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
@@ -11,10 +12,10 @@ use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORI
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, FindWindowExW, FindWindowW, GetClassNameW, GetForegroundWindow, GetMessageW, GetWindow,
-    GetWindowLongPtrW, GetWindowRect, IsWindowVisible, SetWindowLongPtrW, SetWindowPos, ShowWindowAsync,
+    GetWindowLongPtrW, GetWindowRect, IsWindowVisible, IsZoomed, SetWindowLongPtrW, SetWindowPos, ShowWindowAsync,
     EVENT_OBJECT_REORDER, EVENT_SYSTEM_FOREGROUND, GWLP_HWNDPARENT, GWL_EXSTYLE, GW_HWNDPREV, GW_OWNER, HWND_TOPMOST,
     MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WS_EX_TOPMOST,
+    WINEVENT_SKIPOWNPROCESS, WS_EX_TOPMOST, GWL_STYLE, WS_CAPTION,
 };
 
 /// Écart avec les bords de la barre des tâches, en pixels physiques
@@ -39,6 +40,11 @@ fn taskbar() -> Option<(RECT, Option<RECT>)> {
 /// Position (pixels physiques) de la barre flottante pour le mode demandé.
 /// None : mode libre, ou barre des tâches verticale / introuvable.
 pub fn position(mode: &str, width: i32, height: i32) -> Option<(i32, i32)> {
+    let docked = matches!(mode, "taskbar-left" | "taskbar-right");
+    ON_TASKBAR.store(docked, Ordering::Relaxed);
+    if let (true, Some((dock, left, right))) = (docked, taskbar::replaced_by()) {
+        return Some(beside(&dock, left, right, mode == "taskbar-left", width, height));
+    }
     let (tb, tray) = taskbar()?;
     let (tb_w, tb_h) = (tb.right - tb.left, tb.bottom - tb.top);
     if tb_w < tb_h {
@@ -56,9 +62,18 @@ pub fn position(mode: &str, width: i32, height: i32) -> Option<(i32, i32)> {
     }
 }
 
+/// Barre de Windows masquée : à côté de celle de Kiosky, ou au-dessus s'il n'y a pas la place.
+fn beside(dock: &RECT, left: i32, right: i32, at_left: bool, width: i32, height: i32) -> (i32, i32) {
+    let x = if at_left { left + MARGIN } else { right - width - MARGIN };
+    let free = if at_left { x + width + MARGIN <= dock.left } else { x - MARGIN >= dock.right };
+    let y = if free { dock.top + (dock.bottom - dock.top - height) / 2 } else { dock.top - height - MARGIN };
+    (x, y)
+}
+
 /// Hauteur disponible dans la barre des tâches (pour dimensionner la barre flottante).
 pub fn taskbar_height() -> Option<i32> {
-    taskbar().map(|(r, _)| r.bottom - r.top)
+    let bar = taskbar::replaced_by().map(|(r, _, _)| r).or_else(|| Some(taskbar()?.0));
+    bar.map(|r| r.bottom - r.top)
 }
 
 /// Apparition et disparition instantanées : sans le fondu que Windows applique aux fenêtres.
@@ -138,6 +153,9 @@ static GUARDED: AtomicIsize = AtomicIsize::new(0);
 
 /// Cachée parce qu'une application est en plein écran sur le même écran (réaffichée ensuite).
 static HIDDEN_FULLSCREEN: AtomicBool = AtomicBool::new(false);
+
+/// Barre flottante posée sur la barre des tâches, plutôt que libre
+static ON_TASKBAR: AtomicBool = AtomicBool::new(false);
 
 pub fn guard(raw: Option<isize>) {
     GUARDED.store(raw.unwrap_or(0), Ordering::Relaxed);
@@ -234,7 +252,8 @@ pub fn start_guard() {
         unsafe {
             // Plein écran (jeu, vidéo) sur le même écran : on s'efface aussitôt, et on revient
             // dès qu'il se termine. ShowWindowAsync : jamais bloquant pour ce thread.
-            let fullscreen = fullscreen_app(raw);
+            // Posée à côté de la barre de Kiosky, elle s'efface avec elle.
+            let fullscreen = fullscreen_app(raw) || (ON_TASKBAR.load(Ordering::Relaxed) && taskbar::away());
             if fullscreen {
                 if IsWindowVisible(own).as_bool() {
                     let _ = ShowWindowAsync(own, SW_HIDE);
@@ -277,6 +296,11 @@ pub fn fullscreen_app(own: isize) -> bool {
         if matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
             return false;
         }
+        // Sans barre de Windows, une fenêtre simplement agrandie couvre aussi tout l'écran.
+        let caption = GetWindowLongPtrW(fg, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0;
+        if taskbar::replaced_by().is_some() && caption && IsZoomed(fg).as_bool() {
+            return false;
+        }
         let Some(r) = rect(fg) else { return false };
         let monitor = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
         // Plein écran sur un autre écran que celui de la barre : rien à cacher.
@@ -307,4 +331,18 @@ pub fn battery() -> Battery {
     // BatteryFlag 128 = pas de batterie ; 255 = inconnu.
     let present = st.BatteryFlag & 128 == 0 && st.BatteryFlag != 255 && st.BatteryLifePercent <= 100;
     Battery { present, percent: st.BatteryLifePercent.min(100), charging: st.ACLineStatus == 1 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn beside_dock() {
+        let dock = RECT { left: 500, top: 896, right: 1000, bottom: 952 };
+        assert_eq!(beside(&dock, 0, 1536, true, 300, 40), (10, 904));
+        assert_eq!(beside(&dock, 0, 1536, false, 300, 40), (1226, 904));
+        // Pas la place à côté : au-dessus.
+        assert_eq!(beside(&dock, 0, 1536, true, 600, 40), (10, 846));
+    }
 }

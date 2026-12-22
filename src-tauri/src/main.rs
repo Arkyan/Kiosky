@@ -31,6 +31,7 @@ mod shell;
 mod shortcuts;
 mod ssh;
 mod startup;
+mod taskbar;
 mod taskwindows;
 mod tray;
 mod units;
@@ -47,6 +48,10 @@ use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_global_shortcut::ShortcutState;
 
 fn main() {
+    // Processus de secours de la barre de Windows : ni fenêtre, ni instance unique.
+    if taskbar::run_guard() {
+        return;
+    }
     tauri::Builder::default()
         // Doit être le premier plugin : une seule instance de l'app à la fois.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
@@ -70,6 +75,7 @@ fn main() {
             let path = dir.join("settings.json");
             let (settings, warning) = settings::load(&path);
 
+            taskbar::init(&dir, settings.dock_active() && settings.dock_replace);
             migration::remove_old_autostart();
             expander::start();
             expander::configure(settings.expander_active(), &settings.snippets);
@@ -283,6 +289,7 @@ fn main() {
             // Aucun tunnel SSH ne doit survivre à Kiosky.
             if let RunEvent::Exit = event {
                 ssh::stop_all();
+                taskbar::quit();
             }
         });
 }

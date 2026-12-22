@@ -23,7 +23,7 @@ Rust + Tauri 2 pour la logique, Svelte 5 pour l'interface (style Windows 11, Mic
 | **Fichiers bloqués** | « Ce fichier est utilisé par un autre programme » : déposer un fichier ou un dossier pour voir quels programmes le tiennent (et quels fichiers), avec un bouton pour les arrêter |
 | **Réseau** | Adresse locale et adresse publique (IPv4 et IPv6), cartes réseau (passerelle, DNS, MAC, débit de la liaison), test de débit (latence, descendant, montant), résolution d'un nom et vidage du cache DNS, fichier hosts (activer, désactiver, ajouter, annuler la dernière modification) |
 
-**Barre des tâches** (page Barre des tâches, désactivée par défaut) : applications épinglées et fenêtres ouvertes, regroupées par application, dans une barre en bas de l'écran principal, au-dessus de celle de Windows. Clic : ouvrir, activer ou réduire ; clic droit : fenêtres, épingler, fermer ; clic du milieu : nouvelle fenêtre. À droite, au choix : projets, conteneurs Docker, serveurs locaux, SSH, CPU, RAM, heure et date. Centrée ou en pleine largeur, elle peut s'effacer devant la fenêtre utilisée, et se cache en plein écran.
+**Barre des tâches** (page Barre des tâches, désactivée par défaut) : applications épinglées et fenêtres ouvertes, regroupées par application, dans une barre en bas de l'écran principal, au-dessus de celle de Windows. Clic : ouvrir, activer ou réduire ; clic droit : fenêtres, épingler, fermer ; clic du milieu : nouvelle fenêtre. À droite, au choix : projets, conteneurs Docker, serveurs locaux, SSH, CPU, RAM, heure et date. Centrée ou en pleine largeur, elle peut s'effacer devant la fenêtre utilisée, et se cache en plein écran. Elle peut aussi remplacer celle de Windows, alors masquée : une flèche la remontre un instant (icônes de notification, Wi-Fi, volume), et un petit processus de secours la rétablit si Kiosky s'arrête, même brutalement.
 
 **Barre flottante** (Réglages → Barre flottante) : petite barre toujours visible, posée sur la barre des tâches (à gauche ou à droite) ou déplaçable, avec les éléments choisis : CPU, GPU, RAM, réseau, heure, date, batterie, serveurs locaux, tunnels SSH ouverts, conteneurs Docker, mises à jour disponibles, musique en cours (pochette, titre, ⏮ ⏯ ⏭), volume (molette), voyant du micro. Clic sur un élément : son action ; survol : le détail, toujours affiché au-dessus de la barre. Elle se cache quand une application est en plein écran.
 
@@ -102,6 +102,7 @@ src-tauri/src/
   ai.rs                  Assistant de la palette (API Claude et Gemini, clés chiffrées par Windows)
   widget.rs              Barre flottante : placement sur la barre des tâches, premier plan (événements Windows), plein écran
   dock.rs                Barre des tâches de Kiosky : placement, masquage, menus, actions
+  taskbar.rs             Barre des tâches de Windows : masquage, espace réservé, processus de secours
   taskwindows.rs         Fenêtres ouvertes regroupées par application, épinglées de Windows
   launcher.rs            « Ouvrir avec » : Explorateur, terminal, VS Code, JetBrains…
   colorpicker.rs         Pipette : hook souris + capture d'écran (GDI)

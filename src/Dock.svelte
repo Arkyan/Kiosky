@@ -29,6 +29,7 @@
     }),
   );
   const full = $derived(!!settings?.dock_full);
+  const replace = $derived(!!settings?.dock_replace);
   const running = $derived(docker?.containers.filter((c) => c.running) ?? []);
 
   // ─── Données ───
@@ -80,7 +81,7 @@
 
   let lastSize = "";
   $effect(() => {
-    void [apps, items, ports, tunnels, docker, sample, full];
+    void [apps, items, ports, tunnels, docker, sample, full, replace];
     tick().then(() => {
       if (!settings) return;
       const width = startEl.offsetWidth + appsEl.scrollWidth + modsEl.offsetWidth + 14;
@@ -131,8 +132,11 @@
     menu("bar", el, "Barre des tâches", [
       { label: "Réglages de la barre", icon: "settings", action: "page:dock" },
       { label: "Ouvrir Kiosky", icon: "calc", action: "main" },
+      ...(replace ? [{ label: "Montrer la barre de Windows", icon: "up_small", action: "wintaskbar" }] : []),
       { sep: true },
       { label: "Masquer la barre", icon: "x", action: "hide" },
+      // L'icône de Kiosky est dans la barre de Windows : sans elle, il faut pouvoir quitter d'ici.
+      ...(replace ? [{ label: "Quitter Kiosky", icon: "power", action: "quit" }] : []),
     ]);
   }
 
@@ -265,6 +269,8 @@
         return `Processeur : ${sample ? pct(sample.cpu) : "…"}` + (top?.cpu.length ? "\n\n" + top.cpu.slice(0, 3).map((g) => `${strip(g.name)}\t${pct(g.cpu)}`).join("\n") : "");
       case "ram":
         return `Mémoire : ${sample ? `${fmtBytes(sample.mem_used)} sur ${fmtBytes(sample.mem_total)}` : "…"}` + (top?.mem.length ? "\n\n" + top.mem.slice(0, 3).map((g) => `${strip(g.name)}\t${fmtBytes(g.mem)}`).join("\n") : "");
+      case "wintaskbar":
+        return "Barre de Windows\nIcônes de notification, Wi-Fi, volume";
       case "clock":
         return now.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
     }
@@ -317,6 +323,9 @@
         </button>
       {/if}
     {/each}
+    {#if replace}
+      <button class="mod" data-tip="wintaskbar" aria-label="Montrer la barre de Windows" onclick={() => act("wintaskbar")}><Icon name="up_small" size={18} /></button>
+    {/if}
   </div>
 </div>
 

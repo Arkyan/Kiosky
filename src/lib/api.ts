@@ -33,6 +33,7 @@ export type Settings = {
   dock_enabled: boolean;
   dock_full: boolean;
   dock_hide: boolean;
+  dock_replace: boolean;
   dock_pins: { id: string; name: string }[];
   dock_items: string[];
   update_check: boolean;
