@@ -161,6 +161,24 @@
         "focus": false,
         "create": false,
         "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --renderer-process-limit=1 --disable-gpu"
+      },
+      {
+        "label": "preview",
+        "title": "Aperçus des fenêtres",
+        "url": "index.html#preview",
+        "width": 260,
+        "height": 180,
+        "visible": false,
+        "decorations": false,
+        "transparent": false,
+        "shadow": false,
+        "resizable": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "focus": false,
+        "focusable": false,
+        "create": false,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --renderer-process-limit=1 --disable-gpu"
       }
     ],
     "security": {

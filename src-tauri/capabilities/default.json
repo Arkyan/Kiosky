@@ -11,7 +11,8 @@
     "dock",
     "dockmenu",
     "start",
-    "control"
+    "control",
+    "preview"
   ],
   "permissions": [
     "core:default",

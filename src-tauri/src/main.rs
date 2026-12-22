@@ -26,6 +26,7 @@ mod monitor;
 mod network;
 mod popup;
 mod ports;
+mod preview;
 mod projects;
 mod search;
 mod settings;
@@ -274,6 +275,9 @@ fn main() {
             dock::import_dock_pins,
             startmenu::get_start_apps,
             startmenu::hide_start_menu,
+            preview::show_preview,
+            preview::place_preview,
+            preview::hide_preview,
             control::get_control,
             control::set_radio,
             control::set_brightness,

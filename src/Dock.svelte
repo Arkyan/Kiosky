@@ -57,7 +57,12 @@
   }
 
   async function setApps(list: DockApp[]) {
+    // Fenêtre ouverte, fermée ou réduite pendant l'aperçu : il se met à jour, ou se ferme avec la dernière.
+    const before = apps.find((a) => a.id === previewed);
+    const after = list.find((a) => a.id === previewed);
+    const state = (a?: DockApp) => a?.windows.map((w) => `${w.hwnd}${w.minimized}`).join();
     apps = list;
+    if (previewed && state(before) !== state(after)) api.showPreview(previewed, previewX);
     const missing = list.map((a) => a.id).filter((id) => !(id in icons));
     if (missing.length) icons = { ...icons, ...(await api.getIcons(missing).catch(() => ({}))) };
   }
@@ -100,6 +105,7 @@
 
   const act = (action: string) => {
     hideTip();
+    hidePreview();
     return api.dockAction(action).catch((e) => console.error(e));
   };
 
@@ -222,6 +228,15 @@
   let tipTimer: ReturnType<typeof setTimeout> | undefined;
   let tipShown = "";
 
+  /** Application dont l'aperçu a été demandé en dernier, et milieu de son bouton */
+  let previewed = "";
+  let previewX = 0;
+
+  function hidePreview() {
+    if (previewed) api.hidePreview();
+    previewed = "";
+  }
+
   function hideTip() {
     clearTimeout(tipTimer);
     tipKey = null;
@@ -230,6 +245,17 @@
   }
 
   function sendTip() {
+    // Une application ouverte montre ses fenêtres plutôt que son nom.
+    const a = apps.find((x) => `app:${x.id}` === tipKey);
+    if (a?.windows.length && tipEl) {
+      if (tipShown) api.hideTip();
+      tipShown = "";
+      const r = tipEl.getBoundingClientRect();
+      previewed = a.id;
+      previewX = r.left + r.width / 2;
+      return void api.showPreview(a.id, previewX);
+    }
+    hidePreview();
     const text = tipKey && tipText(tipKey);
     if (!text || !tipEl) return;
     tipShown = text;
@@ -241,7 +267,7 @@
     const el = (e.target as Element).closest<HTMLElement>("[data-tip]");
     const key = el?.dataset.tip ?? null;
     if (key === tipKey) return;
-    const open = !!tipShown;
+    const open = !!tipShown || !!previewed;
     if (!key) return hideTip();
     clearTimeout(tipTimer);
     tipKey = key;

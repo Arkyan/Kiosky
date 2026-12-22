@@ -10,7 +10,7 @@ use crate::commands::palette::run_action;
 use crate::settings::{AppState, DockPin, Settings};
 use crate::taskwindows::{self, App, Index, Tracker};
 use crate::tray::tray_menu;
-use crate::{popup, search, settings, startmenu, taskbar, util, widget};
+use crate::{popup, preview, search, settings, startmenu, taskbar, util, widget};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicIsize, Ordering};
 use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
@@ -86,6 +86,7 @@ fn open(app: &AppHandle, s: &Settings) {
     START.call_once(|| start(app.clone()));
     let _ = app.emit_to("dock", "dock-config", ());
     popup::ALL.iter().for_each(|p| p.prepare(app));
+    preview::prepare(app);
 }
 
 /// Place de la barre à l'écran, pour poser une fenêtre au-dessus.
@@ -111,6 +112,7 @@ fn close(app: &AppHandle) {
     taskbar::show(); // avant de détruire la fenêtre qui réserve l'espace
     release_tip(app, "dock");
     popup::ALL.iter().for_each(|p| p.destroy(app));
+    preview::destroy(app);
     for label in ["dockmenu", "dock"] {
         if let Some(w) = app.get_webview_window(label) {
             let _ = w.destroy();
@@ -206,6 +208,7 @@ fn start(app: AppHandle) {
                 (s.dock_full, s.dock_hide, s.dock_replace)
             };
             place(full, hide, replace, &mut covered_since);
+            preview::tick();
 
             // Un relevé de secours toutes les 2 s, au cas où un changement n'aurait pas été signalé.
             let age = read_at.map(|t| t.elapsed()).unwrap_or(Duration::MAX);
@@ -247,7 +250,7 @@ fn start(app: AppHandle) {
 }
 
 fn is_ours(h: isize) -> bool {
-    h == DOCK.load(Ordering::SeqCst) || h == MENU.load(Ordering::SeqCst) || popup::ALL.iter().any(|p| h == p.raw())
+    h == DOCK.load(Ordering::SeqCst) || h == MENU.load(Ordering::SeqCst) || h == preview::raw() || popup::ALL.iter().any(|p| h == p.raw())
 }
 
 /// Bureau et barre des tâches de Windows.
@@ -364,6 +367,7 @@ pub fn fit_dock(width: f64, height: f64) {
 /// Ouvre un menu au-dessus d'un élément de la barre, ou le ferme s'il est déjà ouvert pour lui.
 #[tauri::command]
 pub fn open_dock_menu(app: AppHandle, key: String, center: f64, items: serde_json::Value) {
+    preview::hide();
     let open = MENU_OPEN.lock().unwrap().0 == key;
     let just_closed =
         MENU_CLOSED.lock().unwrap().take().is_some_and(|(k, at)| k == key && at.elapsed() < Duration::from_millis(400));
@@ -415,8 +419,13 @@ pub fn close_dock_menu(app: AppHandle) {
     hide_menu(&app);
 }
 
+/// Application affichée dans la barre.
+pub fn app(id: &str) -> Option<App> {
+    APPS.lock().unwrap().iter().find(|a| a.id == id).cloned()
+}
+
 fn find_app(id: &str) -> Result<App, String> {
-    APPS.lock().unwrap().iter().find(|a| a.id == id).cloned().ok_or_else(|| "Application introuvable".into())
+    app(id).ok_or_else(|| "Application introuvable".into())
 }
 
 /// Clic sur la barre ou dans son menu. Ce qui n'est pas propre à la barre est une action de la palette.
